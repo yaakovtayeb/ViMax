@@ -18,8 +18,10 @@ from agent_runtime.config import (
     image_num_candidates,
     llm_api_key,
     llm_base_url,
+    llm_effort,
     llm_model,
     llm_model_provider,
+    llm_region,
     narrative_max_tokens,
     load_agent_config,
     reranker_api_key,
@@ -144,6 +146,23 @@ class AgentConfigTests(unittest.TestCase):
                 with self.subTest(value=value), patch.dict(os.environ, {"VIMAX_IMAGE_NUM_CANDIDATES": value}, clear=True):
                     with self.assertRaisesRegex(ValueError, "positive integer"):
                         image_num_candidates(tmp)
+
+    def test_bedrock_region_and_effort_defaults_config_and_env(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            config = Path(tmp) / "configs" / "agent.local.yaml"
+            config.parent.mkdir()
+            config.write_text("llm:\n  model_provider: bedrock\n")
+            load_agent_config.cache_clear()
+            self.assertEqual((llm_region(tmp), llm_effort(tmp)), ("us-west-2", "medium"))
+            config.write_text("llm:\n  region: eu-west-1\n  effort: HIGH\n")
+            load_agent_config.cache_clear()
+            self.assertEqual((llm_region(tmp), llm_effort(tmp)), ("eu-west-1", "high"))
+            with patch.dict(os.environ, {"VIMAX_LLM_REGION": "us-east-1", "VIMAX_LLM_EFFORT": "max"}):
+                self.assertEqual((llm_region(tmp), llm_effort(tmp)), ("us-east-1", "max"))
+            with patch.dict(os.environ, {"VIMAX_LLM_EFFORT": "extreme"}):
+                with self.assertRaisesRegex(RuntimeError, "Invalid llm.effort 'extreme'; expected one of: low, medium, high, xhigh, max"):
+                    llm_effort(tmp)
+        load_agent_config.cache_clear()
 
 
 if __name__ == "__main__":
