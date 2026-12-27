@@ -143,6 +143,19 @@ def cache_thumbnail(path, frames=None):
         pass  # A cache failure must not invalidate a successful render.
 
 
+def _chat_model_payload() -> dict:
+    model = config.llm_model()
+    if not config.is_bedrock():
+        return {"provider": config.llm_model_provider(), "model": model, "baseUrl": config.llm_base_url(), "apiKey": config.llm_api_key()}
+    region = config.llm_region()
+    payload = {"provider": "bedrock", "family": config.bedrock_model_family(model), "model": model, "region": region}
+    if payload["family"] == "anthropic":
+        return {**payload, "effort": config.llm_effort(), "maxTokens": config.narrative_max_tokens()}
+    from .bedrock_token import bedrock_bearer_token
+    # Fresh token per Pi session; Pi talks to Bedrock's OpenAI-compatible route with it.
+    return {**payload, "baseUrl": config.bedrock_openai_base_url(region), "apiKey": bedrock_bearer_token(region, refresh=True)}
+
+
 async def plan(name, args, root, scope="experimental", before_save=None):
     from agents import CharacterExtractor, Screenwriter, StoryboardArtist
     from interfaces import CharacterInScene
@@ -212,8 +225,7 @@ async def dispatch(index, request):
         if request.get("mode") == "adaptive":
             from .adaptive import begin
             extra["adaptive"] = begin(root, request)
-        return {**extra, "model": config.llm_model(), "baseUrl": config.llm_base_url(), "renderer": renderer_info(),
-                "apiKey": config.llm_api_key(), "ratio": index.get(sid).get("aspect_ratio", "16:9")}
+        return {**extra, **_chat_model_payload(), "renderer": renderer_info(), "ratio": index.get(sid).get("aspect_ratio", "16:9")}
     if name == "finish":
         index.append_turn_record(sid, {**args, "created_at": datetime.now().isoformat(timespec="seconds")})
         return {}

@@ -69,6 +69,40 @@ export VIMAX_OPENROUTER_VIDEO_RESOLUTION=480p
 
 These variables apply to other OpenRouter video models too. Unset them when switching models to restore that model's defaults.
 
+## Amazon Bedrock (Claude and GPT)
+
+Set `llm.model_provider: bedrock` to run the chat model on Amazon Bedrock with your AWS credentials instead of an API key. Only `llm.model` changes between Claude and GPT:
+
+```yaml
+llm:
+  model_provider: bedrock
+  model: us.anthropic.claude-sonnet-5-6   # or us.anthropic.claude-opus-5-5, or us.openai.gpt-5.5
+  region: us-west-2                       # default us-west-2; VIMAX_LLM_REGION overrides
+  effort: medium                          # low, medium, high, xhigh or max; Claude only; VIMAX_LLM_EFFORT overrides
+  max_completion_tokens: 16384
+```
+
+`base_url` and `api_key` are ignored for this provider. The model family comes from the model ID:
+
+- **Claude** (`*.anthropic.*`) uses the Anthropic Messages API on `bedrock-runtime` for the agent, Converse (`langchain-aws`) for planning, and Pi's Bedrock provider for Adaptive Mode and Code to Video.
+- **GPT** (`*.openai.*`) uses Bedrock's OpenAI-compatible Chat Completions route, `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`. ViMax creates a short-lived Bedrock bearer token from your AWS credentials, keeps it in memory only, renews it every 10 minutes, and renews it once more after a 401 or 403. Each Pi session gets a fresh token.
+
+Credentials come from the AWS default credential chain: `AWS_PROFILE`, the `AWS_*` key variables, the `default` profile, or an instance, container or web-identity role. ViMax never reads or stores AWS keys in its configuration.
+
+The identity needs `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the inference profile and on the foundation models it routes to. `us.*` inference profiles route across US Regions, so allow those Regions' foundation models too.
+
+Image and video generation still use their own sections and keys; set `VIMAX_IMAGE_API_KEY` and `VIMAX_VIDEO_API_KEY` explicitly.
+
+ViMax follows these Claude 5.x rules on Bedrock; each one is an HTTP 400 if broken:
+
+1. Tool use is never forced: `tool_choice` is `auto` or absent. Structured planning output uses the prompt-and-parse strategy for this reason.
+2. No `temperature`, `top_p` or `top_k`.
+3. Thinking stays on: ViMax omits `thinking` (adaptive) and sends `output_config.effort` from `llm.effort`.
+4. Within a tool loop, each assistant turn is sent back with its original content blocks, thinking included, unchanged and in order.
+5. The last message is never an assistant message.
+
+A `refusal` stop reason fails the turn with "The model declined this request." A `max_tokens` stop reason fails it as truncated; raise `llm.max_completion_tokens` and retry.
+
 ## Novel2Video and direct pipelines
 
 Novel2Video also needs the `embedding` and `reranker` sections in the [template](../configs/agent.example.yaml). Use an OpenAI-compatible embedding endpoint (`embedding.model_provider: openai`) and a reranker whose base URL accepts `/rerank`. Provide their keys through `VIMAX_EMBEDDING_API_KEY` and `VIMAX_RERANKER_API_KEY` or the corresponding YAML fields.

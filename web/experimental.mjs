@@ -5,7 +5,7 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
-import {createShotQueue, listSessionArtifacts, readSessionHistory} from './server-lib.mjs';
+import {createShotQueue, listSessionArtifacts, piBedrockEnv, piModelConfig, readSessionHistory} from './server-lib.mjs';
 
 const {python, sessionId: requested, projectName, mode = 'experimental'} = JSON.parse(process.argv[2]);
 const adaptive = mode === 'adaptive';
@@ -220,25 +220,22 @@ async function run(msg) {
   let temp;
   try {
     const config = await call('begin', {aspectRatio: msg.aspectRatio, policy: msg.policy});
-    if (!config.apiKey) throw new Error('Set an OpenAI-compatible chat model and key in Settings.');
+    const pi = piModelConfig(config);
+    if (pi.providerId === 'vimax' && !config.apiKey) throw new Error('Set an OpenAI-compatible chat model and key in Settings.');
     const {createAgentSession, createBashToolDefinition, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager} = await import('@earendil-works/pi-coding-agent');
     temp = await mkdtemp(path.join(tmpdir(), 'vimax-pi-'));
     const modelRuntime = await ModelRuntime.create({
       authPath: path.join(temp, 'auth.json'), modelsPath: null, modelsStorePath: path.join(temp, 'models'),
     });
     // Pi provider configuration accepts templates and shell references. Pass the key as data.
-    const endpoint = new URL(config.baseUrl);
+    const endpoint = new URL(pi.provider.baseUrl);
     if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
       throw new Error('Check the chat endpoint in Settings.');
     }
-    modelRuntime.registerProvider('vimax', {
-      name: 'ViMax', api: 'openai-completions', baseUrl: config.baseUrl,
-      models: [{id: config.model, name: config.model, type: 'chat', reasoning: false,
-        input: ['text', 'image'], contextWindow: 128000, maxTokens: 8192,
-        cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}}],
-    });
-    await modelRuntime.setRuntimeApiKey('vimax', config.apiKey);
-    const model = modelRuntime.getModel('vimax', config.model);
+    if (pi.providerId === 'amazon-bedrock') Object.assign(process.env, piBedrockEnv(process.env, config.region));
+    modelRuntime.registerProvider(pi.providerId, pi.provider);
+    if (pi.apiKey) await modelRuntime.setRuntimeApiKey(pi.providerId, pi.apiKey);
+    const model = modelRuntime.getModel(pi.providerId, config.model);
     if (!model) throw new Error('Check the chat model in Settings.');
     const settingsManager = SettingsManager.inMemory({retry: {enabled: false}, compaction: {enabled: false}});
     const resourceLoader = new DefaultResourceLoader({
@@ -251,7 +248,7 @@ async function run(msg) {
     const {session} = await createAgentSession({
       cwd: temp, agentDir: temp, modelRuntime, model,
       sessionManager: SessionManager.inMemory(temp), settingsManager, resourceLoader,
-      thinkingLevel: 'off', noTools: 'builtin', customTools: toolSet(config.adaptive, queue, running, send, createBashToolDefinition),
+      thinkingLevel: pi.thinkingLevel, noTools: 'builtin', customTools: toolSet(config.adaptive, queue, running, send, createBashToolDefinition),
     });
     turn.session = session;
     let count = 0;

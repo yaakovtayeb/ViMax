@@ -422,3 +422,45 @@ function sanitizeSession(repoRoot, record) {
     compactionTurns: Number(record.compacted_turns ?? 0),
   };
 }
+
+// Pi provider registration for the chat model ViMax is configured with.
+const zeroCost = {input: 0, output: 0, cacheRead: 0, cacheWrite: 0};
+
+export function piModelConfig(config) {
+  if (config.provider === 'bedrock' && config.family === 'anthropic') {
+    // Built-in amazon-bedrock auth resolves the AWS credential chain; no key is passed.
+    return {
+      providerId: 'amazon-bedrock',
+      provider: {
+        name: 'Amazon Bedrock', api: 'bedrock-converse-stream',
+        baseUrl: `https://bedrock-runtime.${config.region}.amazonaws.com`,
+        models: [{id: config.model, name: config.model, type: 'chat', reasoning: true,
+          input: ['text', 'image'], contextWindow: 200000, maxTokens: config.maxTokens || 16384, cost: zeroCost,
+          // Without a map Pi clamps xhigh and max down to high.
+          thinkingLevelMap: {xhigh: 'xhigh', max: 'max'}}],
+      },
+      // Claude 5.x rejects disabled thinking, so never 'off'.
+      thinkingLevel: config.effort || 'medium',
+    };
+  }
+  return {
+    providerId: 'vimax',
+    provider: {
+      name: 'ViMax', api: 'openai-completions', baseUrl: config.baseUrl,
+      models: [{id: config.model, name: config.model, type: 'chat', reasoning: false,
+        input: ['text', 'image'], contextWindow: 128000, maxTokens: 8192, cost: zeroCost}],
+    },
+    apiKey: config.apiKey,
+    thinkingLevel: 'off',
+  };
+}
+
+const awsCredentialEnv = ['AWS_PROFILE', 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
+  'AWS_CONTAINER_CREDENTIALS_FULL_URI', 'AWS_WEB_IDENTITY_TOKEN_FILE', 'AWS_BEARER_TOKEN_BEDROCK'];
+
+// Pi's Bedrock client prefers AWS_REGION over the endpoint, and its auth check only sees env vars.
+// AWS_PROFILE=default passes that check; the SDK chain still falls back to instance roles.
+export function piBedrockEnv(env, region) {
+  const visible = awsCredentialEnv.some(name => env[name]) || (env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY);
+  return visible ? {AWS_REGION: region} : {AWS_REGION: region, AWS_PROFILE: 'default'};
+}

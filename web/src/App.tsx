@@ -862,11 +862,18 @@ function ConfigSectionEditor({definition, value, onChange}: {
           <label><span>Model provider</span><input value={value.model_provider} onChange={(event) => onChange('model_provider', event.target.value)} /></label>
         )}
         <label><span>Model</span><input value={value.model} onChange={(event) => onChange('model', event.target.value)} /></label>
-        <label className="config-field-wide"><span>Base URL</span><input value={value.base_url} onChange={(event) => onChange('base_url', event.target.value)} inputMode="url" /></label>
-        <label className="config-field-wide">
-          <span>API key <i className={value.has_api_key ? 'is-configured' : ''}>{value.has_api_key ? 'Configured' : 'Not configured'}</i></span>
-          <input type="password" value={value.api_key} onChange={(event) => onChange('api_key', event.target.value)} placeholder={value.has_api_key ? 'Leave blank to keep current key' : 'Enter API key'} autoComplete="off" />
-        </label>
+        {value.model_provider?.trim().toLowerCase() === 'bedrock' ? (
+          // Bedrock signs requests with the AWS credential chain, so it takes a region instead of a URL and key.
+          <label><span>AWS region</span><input value={value.region ?? ''} onChange={(event) => onChange('region', event.target.value)} placeholder="us-west-2" /></label>
+        ) : (
+          <>
+            <label className="config-field-wide"><span>Base URL</span><input value={value.base_url} onChange={(event) => onChange('base_url', event.target.value)} inputMode="url" /></label>
+            <label className="config-field-wide">
+              <span>API key <i className={value.has_api_key ? 'is-configured' : ''}>{value.has_api_key ? 'Configured' : 'Not configured'}</i></span>
+              <input type="password" value={value.api_key} onChange={(event) => onChange('api_key', event.target.value)} placeholder={value.has_api_key ? 'Leave blank to keep current key' : 'Enter API key'} autoComplete="off" />
+            </label>
+          </>
+        )}
       </div>
     </section>
   );

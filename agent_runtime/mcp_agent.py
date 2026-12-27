@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .config import llm_api_key
-from .llm import OpenAICompatibleLLM
+from .config import is_bedrock, llm_api_key
+from .llm import OpenAICompatibleLLM, build_llm
 from .loop import AgentLoop
 from .mcp_jobs import MCPJobs, PIPELINES
 from .models import ToolResult
@@ -84,8 +84,9 @@ def _artifact_tools(jobs: MCPJobs, session_id: str) -> ToolRegistry:
 
 
 async def run_agent_turn(jobs: MCPJobs, state: dict[str, Any], request: dict[str, Any]) -> None:
+    bedrock = is_bedrock(jobs.workspace)
     api_key = llm_api_key(jobs.workspace)
-    if not api_key:
+    if not api_key and not bedrock:
         state.update(status="failed", error="llm_not_configured")
         jobs.write(state)
         return
@@ -94,7 +95,7 @@ async def run_agent_turn(jobs: MCPJobs, state: dict[str, Any], request: dict[str
     jobs.write(state)
     session = _ProjectSessionIndex(jobs.workspace, session_id)
     registry = _artifact_tools(jobs, session_id)
-    llm = OpenAICompatibleLLM(api_key=api_key)
+    llm = build_llm(jobs.workspace) if bedrock else OpenAICompatibleLLM(api_key=api_key)
     loop = AgentLoop(session, _DelegatedPrompt(jobs.workspace / "prompts", session, registry), registry, ToolExecutor(registry, session), llm)
     failed = False
     answer = ""
