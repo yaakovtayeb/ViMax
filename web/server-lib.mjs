@@ -422,3 +422,33 @@ function sanitizeSession(repoRoot, record) {
     compactionTurns: Number(record.compacted_turns ?? 0),
   };
 }
+
+// Pi provider registration for the chat model ViMax is configured with.
+const zeroCost = {input: 0, output: 0, cacheRead: 0, cacheWrite: 0};
+
+export function piModelConfig(config) {
+  if (config.provider === 'bedrock' && config.family === 'anthropic') {
+    // Built-in amazon-bedrock auth resolves the AWS credential chain; no key is passed.
+    return {
+      providerId: 'amazon-bedrock',
+      provider: {
+        name: 'Amazon Bedrock', api: 'bedrock-converse-stream',
+        baseUrl: `https://bedrock-runtime.${config.region}.amazonaws.com`,
+        models: [{id: config.model, name: config.model, type: 'chat', reasoning: true,
+          input: ['text', 'image'], contextWindow: 200000, maxTokens: config.maxTokens || 16384, cost: zeroCost}],
+      },
+      // Claude 5.x rejects disabled thinking, so never 'off'.
+      thinkingLevel: config.effort || 'medium',
+    };
+  }
+  return {
+    providerId: 'vimax',
+    provider: {
+      name: 'ViMax', api: 'openai-completions', baseUrl: config.baseUrl,
+      models: [{id: config.model, name: config.model, type: 'chat', reasoning: false,
+        input: ['text', 'image'], contextWindow: 128000, maxTokens: 8192, cost: zeroCost}],
+    },
+    apiKey: config.apiKey,
+    thinkingLevel: 'off',
+  };
+}

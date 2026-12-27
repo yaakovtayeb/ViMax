@@ -143,8 +143,13 @@ def _extract_structured_result(result: Any, schema: Type[T], uses_include_raw: b
     raise TypeError(f"Unexpected structured output type {type(result).__name__} for {schema.__name__}")
 
 
+def _forbids_forced_tool_choice(chat_model: Any) -> bool:
+    # Claude on Bedrock rejects the forced tool choice LangChain's native methods send.
+    return type(chat_model).__name__ == "ChatBedrockConverse" and getattr(chat_model, "provider", None) == "anthropic"
+
+
 def _methods_for_strategy(chat_model: Any, resolved_method: str) -> list[str]:
-    if resolved_method == "prompt" or not hasattr(chat_model, "with_structured_output"):
+    if resolved_method == "prompt" or not hasattr(chat_model, "with_structured_output") or _forbids_forced_tool_choice(chat_model):
         return ["prompt"]
     if resolved_method == "auto":
         return ["json_schema", "function_calling", "prompt"]

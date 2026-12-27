@@ -7,9 +7,12 @@ import json
 import logging
 import os
 from pathlib import Path
+from functools import partial
 from typing import Any
 
+from botocore.config import Config as BotoConfig
 from langchain.chat_models import init_chat_model
+from langchain_aws import ChatBedrockConverse
 from langchain_openai import OpenAIEmbeddings
 from tenacity import RetryError
 
@@ -30,7 +33,8 @@ from tools.video_generator_omni_google_api import VideoGeneratorOmniGoogleAPI
 from tools.video_generator_veo_google_api import VideoGeneratorVeoGoogleAPI
 from tools.video_generator_veo_yunwu_api import VideoGeneratorVeoYunwuAPI
 
-from .config import narrative_max_tokens
+from .bedrock_token import bedrock_bearer_token
+from .config import bedrock_model_family, bedrock_openai_base_url, is_bedrock, llm_effort, llm_region, narrative_max_tokens
 from .framing import check_ratio
 from .config import api_provider_from_base_url, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, llm_api_key, llm_base_url, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
 from .models import ToolResult
@@ -564,6 +568,8 @@ def _pipeline_progress(runtime: ToolRuntimeContext | None, session_id: str, *, s
 
 
 def _build_chat_model(workspace_root: str | Path = ".") -> Any:
+    if is_bedrock(workspace_root):
+        return _build_bedrock_chat_model(workspace_root)
     api_key = llm_api_key(workspace_root)
     if not api_key:
         raise RuntimeError("VIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for narrative planning")
@@ -576,6 +582,51 @@ def _build_chat_model(workspace_root: str | Path = ".") -> Any:
         max_retries=0,
         max_completion_tokens=narrative_max_tokens(workspace_root),
     )
+
+
+def _build_bedrock_chat_model(workspace_root: str | Path = ".") -> Any:
+    model = llm_model(workspace_root)
+    region = llm_region(workspace_root)
+    if bedrock_model_family(model) == "anthropic":
+        # No temperature or forced tool choice: Claude 5.x rejects both on Bedrock.
+        return ChatBedrockConverse(
+            model=model,
+            region_name=region,
+            max_tokens=narrative_max_tokens(workspace_root),
+            additional_model_request_fields={"output_config": {"effort": llm_effort(workspace_root)}},
+            config=BotoConfig(read_timeout=_llm_request_timeout_seconds(), retries={"max_attempts": 1}),
+        )
+    return init_chat_model(
+        model=model,
+        model_provider="openai",
+        api_key=partial(bedrock_bearer_token, region),
+        base_url=bedrock_openai_base_url(region),
+        timeout=_llm_request_timeout_seconds(),
+        max_retries=0,
+        max_completion_tokens=narrative_max_tokens(workspace_root),
+    )
+
+
+def _novel_agents(purpose: str) -> dict[str, Any]:
+    model = llm_model()
+    if is_bedrock():
+        api_key, base_url = "bedrock", bedrock_openai_base_url(llm_region())
+    else:
+        api_key, base_url = llm_api_key(), llm_base_url()
+        if not api_key:
+            raise RuntimeError(f"VIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for {purpose}")
+    agents = {
+        "novel_compressor": NovelCompressor(api_key=api_key, base_url=base_url, chat_model=model),
+        "event_extractor": EventExtractor(api_key=api_key, base_url=base_url, chat_model=model),
+        "scene_extractor": SceneExtractor(api_key=api_key, base_url=base_url, chat_model=model),
+        "global_information_planner": GlobalInformationPlanner(api_key=api_key, base_url=base_url, chat_model=model),
+    }
+    if is_bedrock():
+        # These agents build an OpenAI client; swap in the AWS-credentialed Bedrock model.
+        chat_model = _build_chat_model()
+        for agent in agents.values():
+            agent.chat_model = chat_model
+    return agents
 
 
 def _build_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGeneratorOpenRouterAPI | ImageGeneratorNanobananaGoogleAPI:
@@ -637,19 +688,11 @@ def _build_reranker() -> RerankerBgeSiliconapi:
 
 
 def _build_novel_pipeline(working_dir: Path) -> Novel2MoviePipeline:
-    api_key = llm_api_key()
-    if not api_key:
-        raise RuntimeError("VIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for novel planning")
-    base_url = llm_base_url()
-    model = llm_model()
     dummy = _UnavailableGenerator()
     return Novel2MoviePipeline(
-        novel_compressor=NovelCompressor(api_key=api_key, base_url=base_url, chat_model=model),
-        event_extractor=EventExtractor(api_key=api_key, base_url=base_url, chat_model=model),
+        **_novel_agents("novel planning"),
         embeddings=_build_embedding_model(),
         rerank_model=_build_reranker(),
-        scene_extractor=SceneExtractor(api_key=api_key, base_url=base_url, chat_model=model),
-        global_information_planner=GlobalInformationPlanner(api_key=api_key, base_url=base_url, chat_model=model),
         image_generator=dummy,
         rewriter=_IdentityRewriter(),
         script2video_pipeline=dummy,
@@ -658,19 +701,12 @@ def _build_novel_pipeline(working_dir: Path) -> Novel2MoviePipeline:
 
 
 def _build_novel_render_pipeline(working_dir: Path, chat_model: Any, image_generator: Any, video_generator: Any, num_image_candidates: int = DEFAULT_IMAGE_CANDIDATES, aspect_ratio: str = "16:9") -> Novel2MoviePipeline:
-    api_key = llm_api_key()
-    if not api_key:
-        raise RuntimeError("VIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for novel rendering")
-    base_url = llm_base_url()
-    model = llm_model()
+    agents = _novel_agents("novel rendering")
     script_pipeline = Script2VideoPipeline(chat_model=chat_model, image_generator=image_generator, video_generator=video_generator, working_dir=str(working_dir / "videos"), num_image_candidates=num_image_candidates, aspect_ratio=aspect_ratio)
     return Novel2MoviePipeline(
-        novel_compressor=NovelCompressor(api_key=api_key, base_url=base_url, chat_model=model),
-        event_extractor=EventExtractor(api_key=api_key, base_url=base_url, chat_model=model),
+        **agents,
         embeddings=_build_embedding_model(),
         rerank_model=_build_reranker(),
-        scene_extractor=SceneExtractor(api_key=api_key, base_url=base_url, chat_model=model),
-        global_information_planner=GlobalInformationPlanner(api_key=api_key, base_url=base_url, chat_model=model),
         image_generator=image_generator,
         rewriter=_IdentityRewriter(),
         script2video_pipeline=script_pipeline,

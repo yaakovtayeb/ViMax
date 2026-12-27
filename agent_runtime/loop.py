@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from .context_compactor import ContextCompactor, CompactionResult
-from .llm import OpenAICompatibleLLM
+from .llm import build_llm
 from .models import ToolCall, ToolResult, TurnControl
 from .prompts import PromptBuilder
 from .session_index import SessionIndex
@@ -113,6 +113,9 @@ class AgentLoop:
             if getattr(self.llm, "model", None) == "minimax/minimax-m4" and assistant.raw_message.get("reasoning_details"):
                 # OpenRouter continuation metadata belongs only in the in-flight tool exchange.
                 replay["reasoning_details"] = assistant.raw_message["reasoning_details"]
+            if assistant.provider_content is not None:
+                # Claude on Bedrock must get its original blocks back, thinking included (R4).
+                replay["provider_content"] = assistant.provider_content
             runtime_messages.append(replay)
             round_results: list[ToolResult] = []
             round_model_content: list[dict[str, Any]] = []
@@ -218,5 +221,5 @@ def build_runtime(workspace_root: str | Path = ".", llm: Any | None = None, adap
     registry = build_builtin_registry(root, session_index, specs)
     executor = ToolExecutor(registry, session_index)
     prompt_builder = PromptBuilder(root / "prompts", session_index, registry)
-    resolved_llm = llm or OpenAICompatibleLLM()
+    resolved_llm = llm or build_llm(root)
     return AgentLoop(session_index, prompt_builder, registry, executor, resolved_llm, ContextCompactor(resolved_llm))

@@ -4,7 +4,7 @@ import {parse, stringify} from 'yaml';
 import {appRoot, frameFormats as formats} from './server-lib.mjs';
 
 const SECTION_FIELDS = {
-  llm: ['model_provider', 'model', 'base_url'],
+  llm: ['model_provider', 'model', 'base_url', 'region'],
   image: ['model', 'base_url'],
   video: ['model', 'base_url'],
   embedding: ['model_provider', 'model', 'base_url'],
@@ -90,6 +90,8 @@ const MODEL_PRESETS = {
   'api.openai.com': {llm: ['gpt-6.3-astra', 'gpt-5.5', 'gpt-4o']},
   'api.minimax.io': {llm: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed']},
 };
+// Bedrock has no base URL, so its preset is keyed by llm.model_provider.
+const BEDROCK_PRESET = {llm: ['us.anthropic.claude-opus-5-5', 'us.anthropic.claude-sonnet-5-6', 'us.openai.gpt-5.5']};
 const MODEL_DEFAULTS = {
   llm: ['gpt-6.3-astra', 'https://yunwu.ai'],
   image: ['gemini-3.1-flash-image-preview', 'https://yunwu.ai'],
@@ -106,7 +108,9 @@ function composerModels(sections) {
     try { host = new URL(base).hostname; } catch { /* custom endpoint without presets */ }
     const current = override || sections[kind].model ||
       (kind === 'llm' && host === 'openrouter.ai' ? 'openai/' + fallbackModel : fallbackModel);
-    models[kind] = {current, locked: Boolean(override), choices: [...new Set([current, ...(MODEL_PRESETS[host]?.[kind] || [])])]};
+    const bedrock = kind === 'llm' && (process.env.VIMAX_LLM_MODEL_PROVIDER || sections.llm.model_provider).trim().toLowerCase() === 'bedrock';
+    const presets = bedrock ? BEDROCK_PRESET : MODEL_PRESETS[host];
+    models[kind] = {current, locked: Boolean(override), choices: [...new Set([current, ...(presets?.[kind] || [])])]};
   }
   return models;
 }

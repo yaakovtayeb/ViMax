@@ -167,3 +167,63 @@ it.runIf(piAvailable).each([
     await rm(root, {recursive: true, force: true});
   }
 }, 35000);
+
+it('maps the configured chat model to a Pi provider', async () => {
+  const {piModelConfig} = await import('./server-lib.mjs');
+  const openai = piModelConfig({provider: 'openai', model: 'gpt-5.5', baseUrl: 'https://example.test/v1', apiKey: 'k'});
+  expect(openai).toMatchObject({providerId: 'vimax', apiKey: 'k', thinkingLevel: 'off',
+    provider: {api: 'openai-completions', baseUrl: 'https://example.test/v1', models: [{id: 'gpt-5.5', reasoning: false}]}});
+  const bedrock = piModelConfig({provider: 'bedrock', family: 'anthropic', model: 'us.anthropic.claude-sonnet-5-6', region: 'eu-west-1', effort: 'high'});
+  expect(bedrock).toMatchObject({providerId: 'amazon-bedrock', thinkingLevel: 'high', provider: {
+    api: 'bedrock-converse-stream', baseUrl: 'https://bedrock-runtime.eu-west-1.amazonaws.com',
+    models: [{id: 'us.anthropic.claude-sonnet-5-6', reasoning: true, input: ['text', 'image']}]}});
+  expect(bedrock.apiKey).toBeUndefined();
+  expect(piModelConfig({provider: 'bedrock', family: 'anthropic', model: 'm', region: 'r'}).thinkingLevel).not.toBe('off');
+  // GPT on Bedrock stays on the OpenAI-compatible route with the token Python sends.
+  expect(piModelConfig({provider: 'bedrock', family: 'openai', model: 'us.openai.gpt-5.5', baseUrl: 'https://x.test/openai/v1', apiKey: 't'}))
+    .toMatchObject({providerId: 'vimax', apiKey: 't', provider: {api: 'openai-completions'}});
+});
+
+it.runIf(piAvailable)('sends Claude on Bedrock through bedrock-runtime with AWS credentials', async () => {
+  const requests = [];
+  const bedrock = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push({url: req.url, authorization: req.headers.authorization, body: JSON.parse(body)});
+    res.writeHead(400, {'Content-Type': 'application/json', 'x-amzn-ErrorType': 'ValidationException'});
+    res.end(JSON.stringify({message: 'fake endpoint'}));
+  });
+  bedrock.listen(0, '127.0.0.1');
+  await once(bedrock, 'listening');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vimax-pi-bedrock-'));
+  const {AWS_PROFILE, AWS_SESSION_TOKEN, AWS_BEARER_TOKEN_BEDROCK, VIMAX_LLM_API_KEY, VIMAX_API_KEY, ...env} = process.env;
+  const server = spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.mjs')], {
+    env: {...env, VIMAX_WORKSPACE_ROOT: root, VIMAX_WEB_PORT: '0', VIMAX_WEB_HOST: '127.0.0.1', PYTHONPATH: '',
+      VIMAX_PYTHON_CMD: process.env.VIMAX_PYTHON_CMD || 'python3',
+      VIMAX_LLM_MODEL_PROVIDER: 'bedrock', VIMAX_LLM_MODEL: 'us.anthropic.claude-sonnet-5-6',
+      VIMAX_LLM_REGION: 'eu-west-1', VIMAX_LLM_EFFORT: 'high',
+      AWS_ENDPOINT_URL_BEDROCK_RUNTIME: 'http://127.0.0.1:' + bedrock.address().port, AWS_BEDROCK_FORCE_HTTP1: '1',
+      AWS_ACCESS_KEY_ID: 'AKIDTESTONLY', AWS_SECRET_ACCESS_KEY: 'test-only'},
+  });
+  try {
+    const [line] = await once(server.stdout, 'data');
+    const url = String(line).trim().split(' ').at(-1);
+    const post = (route, body) => fetch(url + '/api/' + route, {method: 'POST',
+      headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+    const {sessionId} = await (await post('agent/start', {mode: 'experimental', newSession: true})).json();
+    expect((await post('messages', {sessionId, mode: 'experimental', policy: {mentions: [], share: false}, text: 'Write the script'})).status).toBe(202);
+    await expect.poll(() => requests.length, {timeout: 15000}).toBeGreaterThan(0);
+    const [{url: route, authorization, body}] = requests;
+    expect(route).toBe('/model/' + encodeURIComponent('us.anthropic.claude-sonnet-5-6') + '/converse-stream');
+    expect(authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDTESTONLY\/\d+\/eu-west-1\/bedrock\//);
+    expect(body.additionalModelRequestFields.thinking.type).not.toBe('disabled');
+    expect(body.additionalModelRequestFields.output_config).toEqual({effort: 'high'});
+    expect(body.inferenceConfig).not.toHaveProperty('temperature');
+    expect(body.inferenceConfig).not.toHaveProperty('topP');
+    expect(body.toolConfig.toolChoice ?? {auto: {}}).toEqual({auto: {}});
+  } finally {
+    server.kill();
+    bedrock.close();
+    await rm(root, {recursive: true, force: true});
+  }
+}, 35000);

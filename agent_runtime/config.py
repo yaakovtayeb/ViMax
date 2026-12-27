@@ -12,6 +12,9 @@ DEFAULT_LLM_MODEL = "gpt-6.3-astra"
 DEFAULT_LLM_MODEL_PROVIDER = "openai"
 DEFAULT_NARRATIVE_MAX_TOKENS = 16_384
 DEFAULT_LLM_BASE_URL = "https://yunwu.ai/v1"
+DEFAULT_LLM_REGION = "us-west-2"
+DEFAULT_LLM_EFFORT = "medium"
+LLM_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image-preview"
 DEFAULT_IMAGE_BASE_URL = "https://yunwu.ai"
 DEFAULT_VIDEO_MODEL = "veo3.1-fast"
@@ -79,6 +82,33 @@ def llm_base_url(workspace_root: str | Path = ".") -> str:
 
 def llm_api_key(workspace_root: str | Path = ".") -> str:
     return config_value("llm", "api_key", ["VIMAX_LLM_API_KEY", "VIMAX_API_KEY"], "", workspace_root)
+
+
+def is_bedrock(workspace_root: str | Path = ".") -> bool:
+    return llm_model_provider(workspace_root).strip().lower() == "bedrock"
+
+
+def llm_region(workspace_root: str | Path = ".") -> str:
+    return config_value("llm", "region", ["VIMAX_LLM_REGION"], DEFAULT_LLM_REGION, workspace_root)
+
+
+def llm_effort(workspace_root: str | Path = ".") -> str:
+    effort = config_value("llm", "effort", ["VIMAX_LLM_EFFORT"], DEFAULT_LLM_EFFORT, workspace_root).strip().lower()
+    if effort not in LLM_EFFORTS:
+        raise RuntimeError(f"Invalid llm.effort {effort!r}; expected one of: {', '.join(LLM_EFFORTS)}")
+    return effort
+
+
+def bedrock_model_family(model: str) -> str:
+    model = model.strip().lower()
+    for family in ("anthropic", "openai"):
+        if f".{family}." in model or model.startswith(f"{family}."):
+            return family
+    raise RuntimeError(f"Unsupported Bedrock model {model!r}; llm.model must be an Anthropic (*.anthropic.*) or OpenAI (*.openai.*) model ID")
+
+
+def bedrock_openai_base_url(region: str) -> str:
+    return f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1"
 
 
 def image_model(workspace_root: str | Path = ".") -> str:
