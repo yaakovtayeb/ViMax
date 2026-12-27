@@ -182,6 +182,7 @@ it('maps the configured chat model to a Pi provider', async () => {
   const {piBedrockEnv} = await import('./server-lib.mjs');
   expect(piBedrockEnv({}, 'eu-west-1')).toEqual({AWS_REGION: 'eu-west-1', AWS_PROFILE: 'default'});
   expect(piBedrockEnv({AWS_PROFILE: 'work'}, 'eu-west-1')).toEqual({AWS_REGION: 'eu-west-1'});
+  expect(piBedrockEnv({AWS_ACCESS_KEY_ID: 'id'}, 'eu-west-1')).toHaveProperty('AWS_PROFILE', 'default');
   expect(piBedrockEnv({AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: '/creds'}, 'eu-west-1')).toEqual({AWS_REGION: 'eu-west-1'});
   // GPT on Bedrock stays on the OpenAI-compatible route with the token Python sends.
   expect(piModelConfig({provider: 'bedrock', family: 'openai', model: 'us.openai.gpt-5.5', baseUrl: 'https://x.test/openai/v1', apiKey: 't'}))

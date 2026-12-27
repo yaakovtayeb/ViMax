@@ -455,11 +455,12 @@ export function piModelConfig(config) {
   };
 }
 
-const awsCredentialEnv = ['AWS_PROFILE', 'AWS_ACCESS_KEY_ID', 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
+const awsCredentialEnv = ['AWS_PROFILE', 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
   'AWS_CONTAINER_CREDENTIALS_FULL_URI', 'AWS_WEB_IDENTITY_TOKEN_FILE', 'AWS_BEARER_TOKEN_BEDROCK'];
 
 // Pi's Bedrock client prefers AWS_REGION over the endpoint, and its auth check only sees env vars.
 // AWS_PROFILE=default passes that check; the SDK chain still falls back to instance roles.
 export function piBedrockEnv(env, region) {
-  return awsCredentialEnv.some(name => env[name]) ? {AWS_REGION: region} : {AWS_REGION: region, AWS_PROFILE: 'default'};
+  const visible = awsCredentialEnv.some(name => env[name]) || (env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY);
+  return visible ? {AWS_REGION: region} : {AWS_REGION: region, AWS_PROFILE: 'default'};
 }
