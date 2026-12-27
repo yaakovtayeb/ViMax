@@ -4,10 +4,12 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
+
+import httpx
+from openai import AsyncOpenAI
 
 from langchain_aws import ChatBedrockConverse
-from langchain_core.messages import AIMessage
 
 from agent_runtime import bedrock_token
 from agent_runtime.config import bedrock_model_family, load_agent_config
@@ -61,42 +63,46 @@ class BedrockTokenTests(BedrockTestCase):
 
 
 class BedrockOpenAIClientTests(BedrockTestCase, unittest.IsolatedAsyncioTestCase):
-    def test_build_llm_uses_derived_base_url_and_token_without_api_key(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, GPT_ENV, clear=True):
+    async def run_requests(self, statuses, calls=1, clock=None):
+        seen = []
+
+        def respond(request):
+            seen.append((str(request.url), request.headers["authorization"]))
+            status = statuses.pop(0) if statuses else 200
+            body = {"error": {"message": "expired"}} if status != 200 else {"choices": [{"message": {"content": "ok", "tool_calls": []}}]}
+            return httpx.Response(status, json=body)
+
+        def client(**kwargs):
+            return AsyncOpenAI(**kwargs, max_retries=0, http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, GPT_ENV, clear=True), patch("agent_runtime.llm.AsyncOpenAI", side_effect=client):
             llm = build_llm(tmp)
-        self.assertIsInstance(llm, OpenAICompatibleLLM)
-        self.assertEqual((llm.model, llm.base_url, llm.api_key), ("us.openai.gpt-5.5", BASE_URL, "token-1"))
+            self.assertIsInstance(llm, OpenAICompatibleLLM)
+            for _ in range(calls):
+                await llm.complete([], [])
+                if clock:
+                    clock[0] += 601
+        return seen
+
+    async def test_requests_use_derived_base_url_and_token_without_api_key(self):
+        clock = [1000.0]
+        with patch.object(bedrock_token.time, "monotonic", lambda: clock[0]):
+            seen = await self.run_requests([], calls=2, clock=clock)
+        self.assertEqual(seen, [(BASE_URL + "/chat/completions", "Bearer token-1"), (BASE_URL + "/chat/completions", "Bearer token-2")])
 
     async def test_auth_failure_regenerates_token_once(self):
-        for statuses, succeeds in [([401], True), ([403], True), ([401, 403], False)]:
-            with self.subTest(statuses=statuses):
+        for status in (401, 403):
+            with self.subTest(status=status):
                 bedrock_token._cache.clear()
                 self.tokens.issued = 0
-                clients = []
-                errors = list(statuses)
-
-                async def create(**request):
-                    if errors:
-                        error = RuntimeError("auth")
-                        error.status_code = errors.pop(0)
-                        raise error
-                    return {"choices": [{"message": {"content": "ok", "tool_calls": []}}]}
-
-                def make_client(api_key, **kwargs):
-                    clients.append(SimpleNamespace(api_key=api_key, chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(side_effect=create)))))
-                    return clients[-1]
-
-                with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, GPT_ENV, clear=True), \
-                        patch("agent_runtime.llm.AsyncOpenAI", side_effect=make_client):
-                    llm = build_llm(tmp)
-                    if succeeds:
-                        self.assertEqual((await llm.complete([], [])).text, "ok")
-                        self.assertEqual(llm.api_key, "token-2")
-                    else:
-                        with self.assertRaisesRegex(RuntimeError, "auth"):
-                            await llm.complete([], [])
-                calls = sum(c.chat.completions.create.await_count for c in clients)
-                self.assertEqual(calls, 2)
+                seen = await self.run_requests([status])
+                self.assertEqual([auth for _, auth in seen], ["Bearer token-1", "Bearer token-2"])
+        bedrock_token._cache.clear()
+        self.tokens.issued = 0
+        with self.assertRaises(Exception) as caught:
+            await self.run_requests([401, 403])
+        self.assertEqual(caught.exception.status_code, 403)
+        self.assertEqual(self.tokens.issued, 2)
 
 
 class BedrockCrewTests(BedrockTestCase, unittest.IsolatedAsyncioTestCase):
@@ -116,18 +122,38 @@ class BedrockCrewTests(BedrockTestCase, unittest.IsolatedAsyncioTestCase):
         self.assertEqual((model.model_id, model.region_name, model.temperature), ("us.anthropic.claude-sonnet-5-6", "eu-west-1", None))
         self.assertEqual(model.additional_model_request_fields, {"output_config": {"effort": "low"}})
 
+    def claude_model(self, text):
+        from agent_runtime.vimax_adapters import _build_chat_model
+
+        requests = []
+
+        def converse(**request):
+            requests.append(request)
+            content = [{"reasoningContent": {"reasoningText": {"text": "thinking", "signature": "sig"}}}, {"text": text}]
+            return {"output": {"message": {"role": "assistant", "content": content}}, "stopReason": "end_turn",
+                    "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}, "metrics": {"latencyMs": 1}}
+
+        with patch.dict(os.environ, CLAUDE_ENV, clear=True):
+            model = _build_chat_model()
+        model.client = SimpleNamespace(converse=converse)
+        return model, requests
+
     async def test_storyboard_structured_output_uses_prompt_parser_on_claude(self):
         from agents.storyboard_artist import StoryboardArtist
 
         shot = {"idx": 0, "is_last": True, "cam_idx": 0, "visual_desc": "A lighthouse.", "audio_desc": "Waves."}
-        model = ChatBedrockConverse(model="us.anthropic.claude-sonnet-5-6", region_name="eu-west-1")
-        reply = AIMessage(content=[{"type": "reasoning_content", "reasoning_content": {"text": "hm"}}, {"type": "text", "text": json.dumps({"storyboard": [shot]})}])
-        with patch.object(ChatBedrockConverse, "ainvoke", AsyncMock(return_value=reply)) as ainvoke, \
-                patch.object(ChatBedrockConverse, "with_structured_output", side_effect=AssertionError("forced tool choice")), \
-                patch.object(ChatBedrockConverse, "bind_tools", side_effect=AssertionError("forced tool choice")):
-            storyboard = await StoryboardArtist(model).design_storyboard("A lighthouse at night.", [])
+        model, requests = self.claude_model(json.dumps({"storyboard": [shot]}))
+        storyboard = await StoryboardArtist(model).design_storyboard("A lighthouse at night.", [])
         self.assertEqual([s.model_dump() for s in storyboard], [shot])
-        self.assertIn("storyboard", str(ainvoke.await_args.args[0]))
+        self.assertEqual(len(requests), 1)
+        self.assertNotIn("toolConfig", requests[0])
+        self.assertNotIn("temperature", requests[0]["inferenceConfig"])
+
+    async def test_claude_crew_replies_are_plain_text(self):
+        from agents.screenwriter import Screenwriter
+
+        model, _ = self.claude_model("A keeper tends the light.")
+        self.assertEqual(await Screenwriter(model).develop_story("lighthouse"), "A keeper tends the light.")
 
 
 class BedrockPiPayloadTests(BedrockTestCase):

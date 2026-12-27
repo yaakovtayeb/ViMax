@@ -5,7 +5,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from anthropic.types import Message
 
@@ -86,6 +86,19 @@ class BedrockClaudeTranslationTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(request.get("thinking", {}).get("type"), "disabled")
             self.assertEqual(request["output_config"], {"effort": "high"})
         self.assertNotIn("tool_choice", requests[1])
+
+    def test_leading_assistant_reply_after_compaction_moves_to_system(self):
+        system, messages = to_anthropic_messages([
+            {"role": "system", "content": "Summary."}, {"role": "assistant", "content": "Earlier reply."}, {"role": "user", "content": "next"},
+        ])
+        self.assertEqual(system, "Summary.\n\nEarlier reply.")
+        self.assertEqual(messages, [{"role": "user", "content": [{"type": "text", "text": "next"}]}])
+
+    async def test_tool_arguments_do_not_alias_replayed_blocks(self):
+        llm, _ = stub_llm(message([{"type": "tool_use", "id": "t1", "name": "ping", "input": {"items": [1]}}], "tool_use"))
+        reply = await llm.complete([{"role": "user", "content": "hi"}], [TOOL])
+        reply.tool_calls[0].arguments["items"].append(2)
+        self.assertEqual(reply.provider_content[0]["input"], {"items": [1]})
 
     def test_conversation_never_ends_with_an_assistant_message(self):
         with self.assertRaisesRegex(ValueError, "ends with an assistant message"):

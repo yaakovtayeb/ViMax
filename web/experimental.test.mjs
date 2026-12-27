@@ -179,6 +179,10 @@ it('maps the configured chat model to a Pi provider', async () => {
     models: [{id: 'us.anthropic.claude-sonnet-5-6', reasoning: true, input: ['text', 'image']}]}});
   expect(bedrock.apiKey).toBeUndefined();
   expect(piModelConfig({provider: 'bedrock', family: 'anthropic', model: 'm', region: 'r'}).thinkingLevel).not.toBe('off');
+  const {piBedrockEnv} = await import('./server-lib.mjs');
+  expect(piBedrockEnv({}, 'eu-west-1')).toEqual({AWS_REGION: 'eu-west-1', AWS_PROFILE: 'default'});
+  expect(piBedrockEnv({AWS_PROFILE: 'work'}, 'eu-west-1')).toEqual({AWS_REGION: 'eu-west-1'});
+  expect(piBedrockEnv({AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: '/creds'}, 'eu-west-1')).toEqual({AWS_REGION: 'eu-west-1'});
   // GPT on Bedrock stays on the OpenAI-compatible route with the token Python sends.
   expect(piModelConfig({provider: 'bedrock', family: 'openai', model: 'us.openai.gpt-5.5', baseUrl: 'https://x.test/openai/v1', apiKey: 't'}))
     .toMatchObject({providerId: 'vimax', apiKey: 't', provider: {api: 'openai-completions'}});
@@ -201,7 +205,7 @@ it.runIf(piAvailable)('sends Claude on Bedrock through bedrock-runtime with AWS 
     env: {...env, VIMAX_WORKSPACE_ROOT: root, VIMAX_WEB_PORT: '0', VIMAX_WEB_HOST: '127.0.0.1', PYTHONPATH: '',
       VIMAX_PYTHON_CMD: process.env.VIMAX_PYTHON_CMD || 'python3',
       VIMAX_LLM_MODEL_PROVIDER: 'bedrock', VIMAX_LLM_MODEL: 'us.anthropic.claude-sonnet-5-6',
-      VIMAX_LLM_REGION: 'eu-west-1', VIMAX_LLM_EFFORT: 'high',
+      VIMAX_LLM_REGION: 'eu-west-1', VIMAX_LLM_EFFORT: 'max',
       AWS_ENDPOINT_URL_BEDROCK_RUNTIME: 'http://127.0.0.1:' + bedrock.address().port, AWS_BEDROCK_FORCE_HTTP1: '1',
       AWS_ACCESS_KEY_ID: 'AKIDTESTONLY', AWS_SECRET_ACCESS_KEY: 'test-only'},
   });
@@ -217,7 +221,7 @@ it.runIf(piAvailable)('sends Claude on Bedrock through bedrock-runtime with AWS 
     expect(route).toBe('/model/' + encodeURIComponent('us.anthropic.claude-sonnet-5-6') + '/converse-stream');
     expect(authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDTESTONLY\/\d+\/eu-west-1\/bedrock\//);
     expect(body.additionalModelRequestFields.thinking.type).not.toBe('disabled');
-    expect(body.additionalModelRequestFields.output_config).toEqual({effort: 'high'});
+    expect(body.additionalModelRequestFields.output_config).toEqual({effort: 'max'});
     expect(body.inferenceConfig).not.toHaveProperty('temperature');
     expect(body.inferenceConfig).not.toHaveProperty('topP');
     expect(body.toolConfig.toolChoice ?? {auto: {}}).toEqual({auto: {}});

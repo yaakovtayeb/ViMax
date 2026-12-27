@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -58,15 +59,14 @@ class OpenAICompatibleLLM:
         self.model = model or llm_model()
         self.base_url = base_url or llm_base_url()
         self.token_provider = token_provider
-        self.api_key = token_provider() if token_provider else api_key or llm_api_key()
+        # A token provider is read per request, so a cached Bedrock token renews without a new client.
+        self.api_key = self._token if token_provider else api_key or llm_api_key()
         if not self.api_key:
             raise RuntimeError("VIMAX_LLM_API_KEY is required for the agent LLM client")
         self.client = AsyncOpenAI(api_key=self.api_key, base_url=self.base_url, timeout=LLM_REQUEST_TIMEOUT_SECONDS)
 
-    def _use_token(self, token: str) -> None:
-        if token != self.api_key:
-            self.api_key = token
-            self.client = AsyncOpenAI(api_key=token, base_url=self.base_url, timeout=LLM_REQUEST_TIMEOUT_SECONDS)
+    async def _token(self, refresh: bool = False) -> str:
+        return await asyncio.to_thread(self.token_provider, refresh=refresh)
 
     async def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> AssistantMessage:
         shape_attempts = [
@@ -108,15 +108,12 @@ class OpenAICompatibleLLM:
             kwargs["tools"] = tools
         if tool_choice:
             kwargs["tool_choice"] = tool_choice
-        if self.token_provider is None:
-            return await self.client.chat.completions.create(**kwargs)
-        self._use_token(self.token_provider())
         try:
             return await self.client.chat.completions.create(**kwargs)
         except Exception as exc:
-            if getattr(exc, "status_code", None) not in (401, 403):
+            if self.token_provider is None or getattr(exc, "status_code", None) not in (401, 403):
                 raise
-            self._use_token(self.token_provider(refresh=True))
+            await self._token(refresh=True)
             return await self.client.chat.completions.create(**kwargs)
 
 
@@ -239,8 +236,11 @@ def to_anthropic_messages(messages: list[dict[str, Any]]) -> tuple[str, list[dic
             blocks = message.get("provider_content")
             if blocks is None:
                 blocks = _assistant_blocks(message)
-            if blocks:
-                out.append({"role": "assistant", "content": list(blocks)})
+            if not out:
+                # The first message must be a user turn; compaction can leave an earlier reply first.
+                system.extend(block["text"] for block in blocks if block.get("type") == "text")
+            elif blocks:
+                out.append({"role": "assistant", "content": deepcopy(blocks)})
         elif role == "tool":
             _append_user(out, [{"type": "tool_result", "tool_use_id": message["tool_call_id"], "content": _text_content(message.get("content"))}])
         else:
@@ -321,4 +321,4 @@ def _assistant_message_from_anthropic(response: Any) -> AssistantMessage:
     blocks = [block.model_dump(mode="json", exclude_none=True) if hasattr(block, "model_dump") else dict(block) for block in content]
     text = "".join(block.get("text", "") for block in blocks if block.get("type") == "text")
     calls = [ToolCall(id=block["id"], name=block["name"], arguments=block.get("input") or {}) for block in blocks if block.get("type") == "tool_use"]
-    return AssistantMessage(text=text, tool_calls=calls, raw_message={"role": "assistant", "content": blocks, "stop_reason": stop_reason}, provider_content=blocks)
+    return AssistantMessage(text=text, tool_calls=calls, raw_message={"role": "assistant", "content": blocks, "stop_reason": stop_reason}, provider_content=deepcopy(blocks))

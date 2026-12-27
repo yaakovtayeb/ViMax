@@ -145,7 +145,8 @@ def _extract_structured_result(result: Any, schema: Type[T], uses_include_raw: b
 
 def _forbids_forced_tool_choice(chat_model: Any) -> bool:
     # Claude on Bedrock rejects the forced tool choice LangChain's native methods send.
-    return type(chat_model).__name__ == "ChatBedrockConverse" and getattr(chat_model, "provider", None) == "anthropic"
+    is_converse = any(cls.__name__ == "ChatBedrockConverse" for cls in type(chat_model).__mro__)
+    return is_converse and getattr(chat_model, "provider", None) == "anthropic"
 
 
 def _methods_for_strategy(chat_model: Any, resolved_method: str) -> list[str]:

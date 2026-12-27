@@ -87,7 +87,7 @@ llm:
 - **Claude** (`*.anthropic.*`) uses the Anthropic Messages API on `bedrock-runtime` for the agent, Converse (`langchain-aws`) for planning, and Pi's Bedrock provider for Adaptive Mode and Code to Video.
 - **GPT** (`*.openai.*`) uses Bedrock's OpenAI-compatible Chat Completions route, `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`. ViMax creates a short-lived Bedrock bearer token from your AWS credentials, keeps it in memory only, renews it every 10 minutes, and renews it once more after a 401 or 403. Each Pi session gets a fresh token.
 
-Credentials come from the AWS default credential chain: `AWS_PROFILE`, the `AWS_*` key variables, or an instance, container or web-identity role. ViMax never reads or stores AWS keys in its configuration. For Claude in Adaptive Mode and Code to Video, Pi detects credentials from `AWS_PROFILE`, the key variables, a container role or a web-identity token. It does not detect a bare EC2 instance profile, so set `AWS_PROFILE` there.
+Credentials come from the AWS default credential chain: `AWS_PROFILE`, the `AWS_*` key variables, the `default` profile, or an instance, container or web-identity role. ViMax never reads or stores AWS keys in its configuration.
 
 The identity needs `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the inference profile and on the foundation models it routes to. `us.*` inference profiles route across US Regions, so allow those Regions' foundation models too.
 

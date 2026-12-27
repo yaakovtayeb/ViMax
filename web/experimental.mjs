@@ -5,7 +5,7 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
-import {createShotQueue, listSessionArtifacts, piModelConfig, readSessionHistory} from './server-lib.mjs';
+import {createShotQueue, listSessionArtifacts, piBedrockEnv, piModelConfig, readSessionHistory} from './server-lib.mjs';
 
 const {python, sessionId: requested, projectName, mode = 'experimental'} = JSON.parse(process.argv[2]);
 const adaptive = mode === 'adaptive';
@@ -232,8 +232,7 @@ async function run(msg) {
     if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
       throw new Error('Check the chat endpoint in Settings.');
     }
-    // Pi's Bedrock client prefers AWS_REGION over the endpoint whenever a profile is set.
-    if (pi.providerId === 'amazon-bedrock') process.env.AWS_REGION = config.region;
+    if (pi.providerId === 'amazon-bedrock') Object.assign(process.env, piBedrockEnv(process.env, config.region));
     modelRuntime.registerProvider(pi.providerId, pi.provider);
     if (pi.apiKey) await modelRuntime.setRuntimeApiKey(pi.providerId, pi.apiKey);
     const model = modelRuntime.getModel(pi.providerId, config.model);
