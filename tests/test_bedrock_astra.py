@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, OpenAI
 from openai.types.responses import Response
 
 from agent_runtime import bedrock_token
@@ -67,6 +67,8 @@ class AstraTranslationTests(unittest.IsolatedAsyncioTestCase):
     async def test_history_with_parallel_calls_becomes_responses_input(self):
         history = [
             {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "content": "Hello."},
             {"role": "user", "content": [{"type": "text", "text": "Look"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]},
             {"role": "assistant", "content": "", "tool_calls": [
                 {"id": "a", "type": "function", "function": {"name": "ping", "arguments": '{"x": 1}'}},
@@ -83,6 +85,8 @@ class AstraTranslationTests(unittest.IsolatedAsyncioTestCase):
             "store": False, "include": ["reasoning.encrypted_content"], "tool_choice": "auto",
             "tools": [{"type": "function", "name": "ping", "description": "Ping", "parameters": TOOL["function"]["parameters"], "strict": False}],
             "input": [
+                {"role": "user", "content": "Hi"},
+                {"role": "assistant", "content": "Hello."},
                 {"role": "user", "content": [{"type": "input_text", "text": "Look"},
                                              {"type": "input_image", "image_url": "data:image/png;base64,AAAA", "detail": "auto"}]},
                 {"type": "function_call", "call_id": "a", "name": "ping", "arguments": '{"x": 1}'},
@@ -117,10 +121,10 @@ class AstraTranslationTests(unittest.IsolatedAsyncioTestCase):
             loop = AgentLoop(index, PromptBuilder(f"{tmp}/prompts", index, registry), registry, ToolExecutor(registry, index), llm)
             events = [event async for event in loop.stream_events("ping")]
         self.assertEqual(events[-2]["assistant"], "pong")
-        sent = requests[1]["input"]
-        self.assertEqual(sent[:len(requests[0]["input"])], requests[0]["input"])
-        self.assertEqual(sent[len(requests[0]["input"]):][:3], first)
-        self.assertEqual([(item["type"], item["call_id"]) for item in sent[-2:]], [("function_call_output", "a"), ("function_call_output", "b")])
+        sent, before = requests[1]["input"], requests[0]["input"]
+        self.assertEqual(sent[:len(before)], before)
+        outputs = [{"type": "function_call_output", "call_id": c, "output": json.dumps(ToolResult("ping", True, "ok").as_dict(), ensure_ascii=False)} for c in "ab"]
+        self.assertEqual(sent[len(before):], first + outputs)
 
 
 class AstraEndpointTests(unittest.IsolatedAsyncioTestCase):
@@ -204,7 +208,7 @@ class AstraCrewTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, env, clear=True):
             model = _build_chat_model()
         model.root_async_client = AsyncOpenAI(api_key="t", base_url=BASE_URL, http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)))
-        model.async_client = model.root_async_client.chat.completions
+        model.root_client = OpenAI(api_key="t", base_url=BASE_URL, http_client=httpx.Client(transport=httpx.MockTransport(respond)))
         return model, requests
 
     def test_only_astra_crew_model_uses_responses_with_effort(self):
@@ -233,6 +237,7 @@ class AstraCrewTests(unittest.IsolatedAsyncioTestCase):
 
         model, _ = self.astra_model("A keeper tends the light.")
         self.assertEqual(await Screenwriter(model).develop_story("lighthouse"), "A keeper tends the light.")
+        self.assertEqual(model.invoke("lighthouse").content, "A keeper tends the light.")
 
 
 if __name__ == "__main__":
