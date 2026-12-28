@@ -114,7 +114,7 @@ class AgentLoop:
                 # OpenRouter continuation metadata belongs only in the in-flight tool exchange.
                 replay["reasoning_details"] = assistant.raw_message["reasoning_details"]
             if assistant.provider_content is not None:
-                # Claude on Bedrock must get its original blocks back, thinking included (R4).
+                # Claude and Astra on Bedrock must get their original output back, reasoning included (R4).
                 replay["provider_content"] = assistant.provider_content
             runtime_messages.append(replay)
             round_results: list[ToolResult] = []

@@ -443,6 +443,20 @@ export function piModelConfig(config) {
       thinkingLevel: config.effort || 'medium',
     };
   }
+  if (config.responses) {
+    // GPT-6.x Astra on Bedrock calls tools only through /responses; 'none' effort is a 400, so never 'off'.
+    return {
+      providerId: 'vimax',
+      provider: {
+        name: 'ViMax', api: 'openai-responses', baseUrl: config.baseUrl,
+        models: [{id: config.model, name: config.model, type: 'chat', reasoning: true,
+          input: ['text', 'image'], contextWindow: 1050000, maxTokens: config.maxTokens || 128000, cost: zeroCost,
+          thinkingLevelMap: {xhigh: 'xhigh', max: 'max'}}],
+      },
+      apiKey: config.apiKey,
+      thinkingLevel: config.effort || 'medium',
+    };
+  }
   return {
     providerId: 'vimax',
     provider: {

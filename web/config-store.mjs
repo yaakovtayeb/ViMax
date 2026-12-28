@@ -91,7 +91,7 @@ const MODEL_PRESETS = {
   'api.minimax.io': {llm: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed']},
 };
 // Bedrock has no base URL, so its preset is keyed by llm.model_provider.
-const BEDROCK_PRESET = {llm: ['us.anthropic.claude-opus-5-5', 'us.anthropic.claude-sonnet-5-6', 'us.openai.gpt-5.5']};
+const BEDROCK_PRESET = {llm: ['us.anthropic.claude-opus-5-5', 'us.anthropic.claude-sonnet-5-6', 'global.openai.gpt-6.3-astra', 'global.openai.gpt-6.2-astra', 'us.openai.gpt-5.5']};
 const MODEL_DEFAULTS = {
   llm: ['gpt-6.3-astra', 'https://yunwu.ai'],
   image: ['gemini-3.1-flash-image-preview', 'https://yunwu.ai'],

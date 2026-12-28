@@ -104,7 +104,8 @@ describe('agent config store', () => {
     const root = await fixture();
     await writeFile(path.join(root, 'configs', 'agent.local.yaml'), 'llm:\n  model_provider: bedrock\n  model: us.anthropic.claude-sonnet-5-6\n');
     const result = await saveAgentConfig(root, {sections: {llm: {region: 'eu-west-1'}}});
-    expect(result.models.llm.choices).toEqual(['us.anthropic.claude-sonnet-5-6', 'us.anthropic.claude-opus-5-5', 'us.openai.gpt-5.5']);
+    expect(result.models.llm.choices).toEqual(['us.anthropic.claude-sonnet-5-6', 'us.anthropic.claude-opus-5-5',
+      'global.openai.gpt-6.3-astra', 'global.openai.gpt-6.2-astra', 'us.openai.gpt-5.5']);
     expect(result.sections.llm).toMatchObject({model_provider: 'bedrock', region: 'eu-west-1', has_api_key: false});
     expect(await readFile(path.join(root, 'configs', 'agent.local.yaml'), 'utf8')).not.toContain('api_key');
   });

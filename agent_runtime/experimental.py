@@ -153,7 +153,10 @@ def _chat_model_payload() -> dict:
         return {**payload, "effort": config.llm_effort(), "maxTokens": config.narrative_max_tokens()}
     from .bedrock_token import bedrock_bearer_token
     # Fresh token per Pi session; Pi talks to Bedrock's OpenAI-compatible route with it.
-    return {**payload, "baseUrl": config.bedrock_openai_base_url(region), "apiKey": bedrock_bearer_token(region, refresh=True)}
+    payload = {**payload, "baseUrl": config.bedrock_openai_base_url(region), "apiKey": bedrock_bearer_token(region, refresh=True)}
+    if config.bedrock_uses_responses_api(model):
+        payload.update(responses=True, effort=config.llm_effort(), maxTokens=config.narrative_max_tokens())
+    return payload
 
 
 async def plan(name, args, root, scope="experimental", before_save=None):

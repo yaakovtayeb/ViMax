@@ -31,7 +31,7 @@ from tools.video_generator_omni_google_api import VideoGeneratorOmniGoogleAPI
 from tools.video_generator_veo_google_api import VideoGeneratorVeoGoogleAPI
 from tools.video_generator_veo_yunwu_api import VideoGeneratorVeoYunwuAPI
 
-from .config import bedrock_model_family, bedrock_openai_base_url, is_bedrock, llm_effort, llm_region, narrative_max_tokens
+from .config import bedrock_model_family, bedrock_openai_base_url, bedrock_uses_responses_api, is_bedrock, llm_effort, llm_region, narrative_max_tokens
 from .framing import check_ratio
 from .config import api_provider_from_base_url, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, llm_api_key, llm_base_url, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
 from .models import ToolResult
@@ -596,6 +596,21 @@ def _build_bedrock_chat_model(workspace_root: str | Path = ".") -> Any:
             config=BotoConfig(read_timeout=_llm_request_timeout_seconds(), retries={"max_attempts": 1}),
         )
     from .bedrock_token import bedrock_bearer_token
+    if bedrock_uses_responses_api(model):
+        from .bedrock_chat import AstraBedrockChat
+        # Astra calls tools only through /responses; store stays off, so reasoning returns encrypted.
+        return AstraBedrockChat(
+            model=model,
+            api_key=partial(bedrock_bearer_token, region),
+            base_url=bedrock_openai_base_url(region),
+            timeout=_llm_request_timeout_seconds(),
+            max_retries=0,
+            max_completion_tokens=narrative_max_tokens(workspace_root),
+            use_responses_api=True,
+            reasoning={"effort": llm_effort(workspace_root)},
+            store=False,
+            include=["reasoning.encrypted_content"],
+        )
     return init_chat_model(
         model=model,
         model_provider="openai",
