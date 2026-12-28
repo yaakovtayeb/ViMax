@@ -76,16 +76,17 @@ Set `llm.model_provider: bedrock` to run the chat model on Amazon Bedrock with y
 ```yaml
 llm:
   model_provider: bedrock
-  model: us.anthropic.claude-sonnet-5-6   # or us.anthropic.claude-opus-5-5, or us.openai.gpt-5.5
+  model: us.anthropic.claude-sonnet-5-6   # or us.anthropic.claude-opus-5-5, global.openai.gpt-6.3-astra, global.openai.gpt-6.2-astra, us.openai.gpt-5.5
   region: us-west-2                       # default us-west-2; VIMAX_LLM_REGION overrides
-  effort: medium                          # low, medium, high, xhigh or max; Claude only; VIMAX_LLM_EFFORT overrides
+  effort: medium                          # low, medium, high, xhigh or max; Claude and Astra; VIMAX_LLM_EFFORT overrides
   max_completion_tokens: 16384
 ```
 
 `base_url` and `api_key` are ignored for this provider. The model family comes from the model ID:
 
 - **Claude** (`*.anthropic.*`) uses the Anthropic Messages API on `bedrock-runtime` for the agent, Converse (`langchain-aws`) for planning, and Pi's Bedrock provider for Adaptive Mode and Code to Video.
-- **GPT** (`*.openai.*`) uses Bedrock's OpenAI-compatible Chat Completions route, `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`. ViMax creates a short-lived Bedrock bearer token from your AWS credentials, keeps it in memory only, renews it every 10 minutes, and renews it once more after a 401 or 403. Each Pi session gets a fresh token.
+- **GPT-6.x Astra** (`*.openai.gpt-6.<n>-astra`) uses the Responses API on the same route; see [GPT-6.x Astra](#gpt-6x-astra-on-bedrock).
+- **Other GPT** (`*.openai.*`, for example `us.openai.gpt-5.5`) uses Bedrock's OpenAI-compatible Chat Completions route, `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`. ViMax creates a short-lived Bedrock bearer token from your AWS credentials, keeps it in memory only, renews it every 10 minutes, and renews it once more after a 401 or 403. Each Pi session gets a fresh token.
 
 Credentials come from the AWS default credential chain: `AWS_PROFILE`, the `AWS_*` key variables, the `default` profile, or an instance, container or web-identity role. ViMax never reads or stores AWS keys in its configuration.
 
@@ -102,6 +103,15 @@ ViMax follows these Claude 5.x rules on Bedrock; each one is an HTTP 400 if brok
 5. The last message is never an assistant message.
 
 A `refusal` stop reason fails the turn with "The model declined this request." A `max_tokens` stop reason fails it as truncated; raise `llm.max_completion_tokens` and retry.
+
+### GPT-6.x Astra on Bedrock
+
+`global.openai.gpt-6.3-astra` and `global.openai.gpt-6.2-astra` reject function tools on Chat Completions, so ViMax sends them to `https://bedrock-runtime.<region>.amazonaws.com/openai/v1/responses` instead: the agent loop and MCP agent directly, planning through `langchain-openai` with `use_responses_api`, and Adaptive Mode and Code to Video through Pi's `openai-responses` API. The bearer token handling is the same as for other GPT models.
+
+- `llm.effort` is sent as `reasoning.effort`. `none` is not accepted, so reasoning is always on.
+- `llm.max_completion_tokens` is sent as `max_output_tokens`.
+- Requests are stateless (`store: false`, no `previous_response_id`). ViMax asks for `reasoning.encrypted_content` and, within a tool loop, sends every reasoning, `function_call` and `function_call_output` item back unchanged and in order, parallel calls included.
+- A response that stops at `max_output_tokens` fails the turn as truncated; a refusal or `content_filter` stop fails it as declined.
 
 ## Novel2Video and direct pipelines
 

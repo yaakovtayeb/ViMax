@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -105,6 +106,11 @@ def bedrock_model_family(model: str) -> str:
         if f".{family}." in model or model.startswith(f"{family}."):
             return family
     raise RuntimeError(f"Unsupported Bedrock model {model!r}; llm.model must be an Anthropic (*.anthropic.*) or OpenAI (*.openai.*) model ID")
+
+
+def bedrock_uses_responses_api(model: str) -> bool:
+    """GPT-6.x Astra on Bedrock can only call tools through the Responses API."""
+    return re.fullmatch(r"(?:[a-z0-9-]+\.)?openai\.gpt-6\.\d+-astra", model.strip().lower()) is not None
 
 
 def bedrock_openai_base_url(region: str) -> str:

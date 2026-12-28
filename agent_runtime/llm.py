@@ -13,7 +13,7 @@ from uuid import uuid4
 import anthropic
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
 
-from .config import bedrock_model_family, bedrock_openai_base_url, is_bedrock, llm_api_key, llm_base_url, llm_effort, llm_model, llm_region, narrative_max_tokens
+from .config import bedrock_model_family, bedrock_openai_base_url, bedrock_uses_responses_api, is_bedrock, llm_api_key, llm_base_url, llm_effort, llm_model, llm_region, narrative_max_tokens
 from .models import ToolCall
 
 
@@ -80,7 +80,7 @@ class OpenAICompatibleLLM:
         for attempt in shape_attempts:
             try:
                 response = await self._create_completion_with_retries(messages, attempt["tools"], attempt["tool_choice"])
-                return _assistant_message_from_response(response)
+                return self._to_assistant(response)
             except LLMResponseShapeError as exc:
                 last_shape_error = exc
                 continue
@@ -99,6 +99,16 @@ class OpenAICompatibleLLM:
                 await asyncio.sleep(delay)
 
     async def _create_completion(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, tool_choice: str | None) -> Any:
+        request = self._request(messages, tools, tool_choice)
+        try:
+            return await self._send(request)
+        except Exception as exc:
+            if self.token_provider is None or getattr(exc, "status_code", None) not in (401, 403):
+                raise
+            await self._token(refresh=True)
+            return await self._send(request)
+
+    def _request(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, tool_choice: str | None) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -108,13 +118,13 @@ class OpenAICompatibleLLM:
             kwargs["tools"] = tools
         if tool_choice:
             kwargs["tool_choice"] = tool_choice
-        try:
-            return await self.client.chat.completions.create(**kwargs)
-        except Exception as exc:
-            if self.token_provider is None or getattr(exc, "status_code", None) not in (401, 403):
-                raise
-            await self._token(refresh=True)
-            return await self.client.chat.completions.create(**kwargs)
+        return kwargs
+
+    def _send(self, request: dict[str, Any]) -> Any:
+        return self.client.chat.completions.create(**request)
+
+    def _to_assistant(self, response: Any) -> AssistantMessage:
+        return _assistant_message_from_response(response)
 
 
 def _assistant_message_from_response(response: Any) -> AssistantMessage:
@@ -176,7 +186,10 @@ def build_llm(workspace_root: str | Path = ".") -> Any:
     if bedrock_model_family(model) == "anthropic":
         return BedrockClaudeLLM(model, region, llm_effort(workspace_root), narrative_max_tokens(workspace_root))
     from .bedrock_token import bedrock_bearer_token
-    return OpenAICompatibleLLM(model=model, base_url=bedrock_openai_base_url(region), token_provider=partial(bedrock_bearer_token, region))
+    token_provider = partial(bedrock_bearer_token, region)
+    if bedrock_uses_responses_api(model):
+        return BedrockResponsesLLM(model, bedrock_openai_base_url(region), token_provider, llm_effort(workspace_root), narrative_max_tokens(workspace_root))
+    return OpenAICompatibleLLM(model=model, base_url=bedrock_openai_base_url(region), token_provider=token_provider)
 
 
 class BedrockClaudeLLM:
@@ -322,3 +335,107 @@ def _assistant_message_from_anthropic(response: Any) -> AssistantMessage:
     text = "".join(block.get("text", "") for block in blocks if block.get("type") == "text")
     calls = [ToolCall(id=block["id"], name=block["name"], arguments=block.get("input") or {}) for block in blocks if block.get("type") == "tool_use"]
     return AssistantMessage(text=text, tool_calls=calls, raw_message={"role": "assistant", "content": blocks, "stop_reason": stop_reason}, provider_content=deepcopy(blocks))
+
+
+class BedrockResponsesLLM(OpenAICompatibleLLM):
+    """GPT-6.x Astra on Bedrock via the Responses API, stateless: every output item is replayed unchanged."""
+
+    def __init__(self, model: str, base_url: str, token_provider: Callable[..., str], effort: str, max_tokens: int) -> None:
+        super().__init__(model=model, base_url=base_url, token_provider=token_provider)
+        self.effort = effort
+        self.max_tokens = max_tokens
+
+    def _request(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, tool_choice: str | None) -> dict[str, Any]:
+        instructions, items = to_responses_input(messages)
+        request: dict[str, Any] = {
+            "model": self.model, "input": items, "reasoning": {"effort": self.effort}, "max_output_tokens": self.max_tokens,
+            # With store off, reasoning only survives the tool loop as encrypted content we send back.
+            "store": False, "include": ["reasoning.encrypted_content"],
+        }
+        if instructions:
+            request["instructions"] = instructions
+        if tools:
+            request["tools"] = [_responses_tool(tool) for tool in tools]
+        if tool_choice:
+            request["tool_choice"] = tool_choice
+        return request
+
+    def _send(self, request: dict[str, Any]) -> Any:
+        return self.client.responses.create(**request)
+
+    def _to_assistant(self, response: Any) -> AssistantMessage:
+        return _assistant_message_from_responses(response)
+
+
+def to_responses_input(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """Translate the loop's OpenAI chat history into a Responses API (instructions, input) pair."""
+    instructions: list[str] = []
+    items: list[dict[str, Any]] = []
+    for message in messages:
+        role = message.get("role")
+        if role == "system":
+            instructions.append(_text_content(message.get("content")))
+        elif role == "assistant":
+            output = message.get("provider_content")
+            items.extend(deepcopy(output) if output is not None else _responses_assistant_items(message))
+        elif role == "tool":
+            items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": _text_content(message.get("content"))})
+        else:
+            items.append({"role": "user", "content": _responses_user_content(message.get("content"))})
+    return "\n\n".join(part for part in instructions if part), items
+
+
+def _responses_assistant_items(message: dict[str, Any]) -> list[dict[str, Any]]:
+    text = _text_content(message.get("content"))
+    items: list[dict[str, Any]] = [{"role": "assistant", "content": text}] if text else []
+    for call in message.get("tool_calls") or []:
+        function = call.get("function") or {}
+        items.append({"type": "function_call", "call_id": call["id"], "name": function.get("name"), "arguments": function.get("arguments") or "{}"})
+    return items
+
+
+def _responses_user_content(content: Any) -> Any:
+    if not isinstance(content, list):
+        return _text_content(content)
+    parts: list[dict[str, Any]] = []
+    for part in content:
+        if isinstance(part, dict) and part.get("type") == "image_url":
+            parts.append({"type": "input_image", "image_url": str((part.get("image_url") or {}).get("url", "")), "detail": "auto"})
+        elif isinstance(part, dict) and part.get("type") == "text":
+            parts.append({"type": "input_text", "text": part.get("text", "")})
+        else:
+            parts.append({"type": "input_text", "text": _text_content(part)})
+    return parts
+
+
+def _responses_tool(tool: dict[str, Any]) -> dict[str, Any]:
+    function = tool.get("function", tool)
+    return {
+        "type": "function", "name": function["name"], "description": function.get("description", ""),
+        "parameters": function.get("parameters") or {"type": "object", "properties": {}}, "strict": False,
+    }
+
+
+def _assistant_message_from_responses(response: Any) -> AssistantMessage:
+    status = _message_value(response, "status")
+    reason = _message_value(_message_value(response, "incomplete_details"), "reason")
+    if status == "incomplete" and reason == "max_output_tokens":
+        raise LLMTruncatedError("The model response was truncated at llm.max_completion_tokens; raise it and retry.")
+    output = _message_value(response, "output")
+    if not isinstance(output, list):
+        raise LLMResponseShapeError(f"Bedrock response missing output items: {str(response)[:500]}")
+    items = [item.model_dump(mode="json", exclude_none=True) if hasattr(item, "model_dump") else dict(item) for item in output]
+    parts = [part for item in items if item.get("type") == "message" for part in item.get("content") or []]
+    if reason == "content_filter" or any(part.get("type") == "refusal" for part in parts):
+        raise LLMRefusalError("The model declined this request.")
+    text = "".join(part.get("text", "") for part in parts if part.get("type") == "output_text")
+    calls: list[ToolCall] = []
+    for item in items:
+        if item.get("type") != "function_call":
+            continue
+        try:
+            arguments = json.loads(item.get("arguments") or "{}")
+        except json.JSONDecodeError:
+            arguments = {}
+        calls.append(ToolCall(id=item["call_id"], name=item["name"], arguments=arguments))
+    return AssistantMessage(text=text, tool_calls=calls, raw_message={"role": "assistant", "output": items, "status": status}, provider_content=deepcopy(items))

@@ -9,9 +9,10 @@ llm:
   api_key: ''
   # Amazon Bedrock with AWS credentials instead of a key (see docs/models.md):
   # model_provider: bedrock
-  # model: us.anthropic.claude-sonnet-5-6   # or us.anthropic.claude-opus-5-5, or us.openai.gpt-5.5
+  # model: us.anthropic.claude-sonnet-5-6   # or us.anthropic.claude-opus-5-5, global.openai.gpt-6.3-astra,
+  #                                         # global.openai.gpt-6.2-astra, or us.openai.gpt-5.5
   # region: us-west-2
-  # effort: medium                          # Claude only: low, medium, high, xhigh or max
+  # effort: medium                          # Claude and Astra: low, medium, high, xhigh or max
 
 image:
   model: openai/gpt-image-2

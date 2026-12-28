@@ -186,8 +186,71 @@ it('maps the configured chat model to a Pi provider', async () => {
   expect(piBedrockEnv({AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: '/creds'}, 'eu-west-1')).toEqual({AWS_REGION: 'eu-west-1'});
   // GPT on Bedrock stays on the OpenAI-compatible route with the token Python sends.
   expect(piModelConfig({provider: 'bedrock', family: 'openai', model: 'us.openai.gpt-5.5', baseUrl: 'https://x.test/openai/v1', apiKey: 't'}))
-    .toMatchObject({providerId: 'vimax', apiKey: 't', provider: {api: 'openai-completions'}});
+    .toMatchObject({providerId: 'vimax', apiKey: 't', thinkingLevel: 'off', provider: {api: 'openai-completions', models: [{reasoning: false}]}});
+  const astra = piModelConfig({provider: 'bedrock', family: 'openai', model: 'global.openai.gpt-6.3-astra', baseUrl: 'https://x.test/openai/v1',
+    apiKey: 't', responses: true, effort: 'xhigh', maxTokens: 16384});
+  expect(astra).toMatchObject({providerId: 'vimax', apiKey: 't', thinkingLevel: 'xhigh', provider: {
+    api: 'openai-responses', baseUrl: 'https://x.test/openai/v1',
+    models: [{id: 'global.openai.gpt-6.3-astra', reasoning: true, contextWindow: 1050000, maxTokens: 16384, thinkingLevelMap: {xhigh: 'xhigh', max: 'max'}}]}});
 });
+
+it.runIf(piAvailable)('sends Astra through /responses and replays reasoning with parallel calls', async () => {
+  const requests = [];
+  const reasoning = {type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'opaque-1'};
+  const call = (id, x) => ({type: 'function_call', id: 'fc_' + id, call_id: id, name: 'ping', arguments: JSON.stringify({x}), status: 'completed'});
+  const reply = {type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{type: 'output_text', text: 'pong', annotations: []}]};
+  const endpoint = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push({url: req.url, body: JSON.parse(body)});
+    const output = requests.length === 1 ? [reasoning, call('a', 1), call('b', 2)] : [reply];
+    const response = {id: 'resp_' + requests.length, object: 'response', created_at: 1, model: 'm', status: 'in_progress', output: []};
+    let sequence = 0;
+    const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({type, sequence_number: sequence++, ...data})}\n\n`);
+    res.writeHead(200, {'Content-Type': 'text/event-stream'});
+    send('response.created', {response});
+    output.forEach((item, output_index) => {
+      send('response.output_item.added', {output_index, item});
+      send('response.output_item.done', {output_index, item});
+    });
+    send('response.completed', {response: {...response, status: 'completed', output, usage: {input_tokens: 1, output_tokens: 1, total_tokens: 2,
+      input_tokens_details: {cached_tokens: 0}, output_tokens_details: {reasoning_tokens: 1}}}});
+    res.end();
+  });
+  endpoint.listen(0, '127.0.0.1');
+  await once(endpoint, 'listening');
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'vimax-pi-astra-'));
+  try {
+    const {piModelConfig} = await import('./server-lib.mjs');
+    const {createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager} = await import('@earendil-works/pi-coding-agent');
+    const pi = piModelConfig({provider: 'bedrock', family: 'openai', model: 'global.openai.gpt-6.3-astra', apiKey: 'token',
+      baseUrl: `http://127.0.0.1:${endpoint.address().port}/openai/v1`, responses: true, effort: 'max', maxTokens: 16384});
+    const modelRuntime = await ModelRuntime.create({authPath: path.join(temp, 'auth.json'), modelsPath: null, modelsStorePath: path.join(temp, 'models')});
+    modelRuntime.registerProvider(pi.providerId, pi.provider);
+    await modelRuntime.setRuntimeApiKey(pi.providerId, pi.apiKey);
+    const settingsManager = SettingsManager.inMemory({retry: {enabled: false}, compaction: {enabled: false}});
+    const resourceLoader = new DefaultResourceLoader({cwd: temp, agentDir: temp, settingsManager, noExtensions: true, noSkills: true,
+      noContextFiles: true, noPromptTemplates: true, noThemes: true, systemPrompt: 'Be brief.'});
+    await resourceLoader.reload();
+    const ping = {name: 'ping', label: 'ping', description: 'Ping', parameters: {type: 'object', properties: {x: {type: 'integer'}}},
+      execute: async (id, args) => ({content: [{type: 'text', text: 'ok' + args.x}], details: {}})};
+    const {session} = await createAgentSession({cwd: temp, agentDir: temp, modelRuntime, model: modelRuntime.getModel(pi.providerId, 'global.openai.gpt-6.3-astra'),
+      sessionManager: SessionManager.inMemory(temp), settingsManager, resourceLoader, thinkingLevel: pi.thinkingLevel, noTools: 'builtin', customTools: [ping]});
+    await session.prompt('Ping twice');
+    expect(requests.map(r => r.url)).toEqual(['/openai/v1/responses', '/openai/v1/responses']);
+    for (const {body} of requests) {
+      expect(body).toMatchObject({store: false, max_output_tokens: 16384, reasoning: {effort: 'max'}, include: ['reasoning.encrypted_content']});
+      expect(body).not.toHaveProperty('reasoning_effort');
+    }
+    const first = requests[0].body.input, second = requests[1].body.input;
+    expect(second.slice(0, first.length)).toEqual(first);
+    expect(second.slice(first.length)).toEqual([reasoning, call('a', 1), call('b', 2),
+      {type: 'function_call_output', call_id: 'a', output: 'ok1'}, {type: 'function_call_output', call_id: 'b', output: 'ok2'}]);
+  } finally {
+    endpoint.close();
+    await rm(temp, {recursive: true, force: true});
+  }
+}, 35000);
 
 it.runIf(piAvailable)('sends Claude on Bedrock through bedrock-runtime with AWS credentials', async () => {
   const requests = [];
