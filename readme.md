@@ -189,6 +189,57 @@ To run a pipeline without an agent session, configure its providers in the match
 
 </details>
 
+## Starting ViMax locally
+
+Always start it in Docker with `run.sh`. Don't run `./vimax web` on your Mac: Code to Video rendering needs Linux (Bubblewrap), so it fails there with the "Local rendering requires Linux" error.
+
+The `local-run/` scripts (`run.sh`, `logs.sh`, `agent.local.yaml`) live in the parent `ai-factory` directory, not in this repo. Run the commands below from there; `<ai-factory>` stands for its path on your machine.
+
+### First start, or after pulling new code
+
+1. Open Docker Desktop and wait until it says it's running.
+2. Make sure your AWS login is current. The script copies short-term credentials from the `factory` profile into the container. If you normally refresh them, for example with SSO, do that first.
+3. If you want the latest code, pull it:
+
+   ```bash
+   cd <ai-factory>/vimax && git pull
+   ```
+
+4. Build and start:
+
+   ```bash
+   cd <ai-factory>
+   ./local-run/run.sh --rebuild
+   ```
+
+5. Open http://127.0.0.1:4173.
+
+### Restarting when the code hasn't changed
+
+```bash
+cd <ai-factory>
+./local-run/run.sh
+```
+
+This replaces the running container and loads fresh AWS credentials. Do this whenever Bedrock calls start failing because the credentials expired.
+
+### When do you need `--rebuild`?
+
+The image takes a copy of `vimax/` when it's built. Use `--rebuild` whenever `vimax/` has changed: after a `git pull`, after merging a factory PR, or after editing code. Otherwise the container keeps running the old copy.
+
+### Logs and stopping
+
+- Logs: `./local-run/logs.sh`, or `docker logs -f vimax-web`
+- Stop: `docker rm -f vimax-web`
+
+### If something looks wrong
+
+- **"Local rendering requires Linux…"**: a native Mac server has taken port 4173. Find it with `lsof -nP -iTCP:4173 -sTCP:LISTEN`. If the command column says `node` and not Docker, stop it with `kill <PID>`, then run `./local-run/run.sh` again.
+- **"Cannot connect to the Docker daemon"**: Docker Desktop isn't running.
+- **Model or credential errors**: run `./local-run/run.sh` again for fresh credentials.
+
+Your model settings are in `local-run/agent.local.yaml`. Every start copies that file into `vimax-workspace/configs/`, so make changes in the `local-run` copy.
+
 ## Citation
 
 If you find ViMax helpful, please consider citing our [technical report](https://arxiv.org/abs/2606.07649):
