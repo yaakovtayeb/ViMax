@@ -100,6 +100,25 @@ describe('agent config store', () => {
     expect(result.sections.llm).toMatchObject({base_url: 'https://example.test/v1', has_api_key: true});
   });
 
+  it('offers FLUX.2-klein and its formats for a SageMaker image endpoint', async () => {
+    const root = await fixture();
+    await writeFile(path.join(root, 'configs', 'agent.local.yaml'), [
+      'image:',
+      '  provider: sagemaker',
+      '  endpoint_name: flux-endpoint',
+      'video:',
+      '  model: bytedance/seedance-2.0-fast',
+      '  base_url: https://openrouter.ai/api/v1',
+      '',
+    ].join('\n'));
+    const config = await readAgentConfig(root);
+    expect(config.sections.image.provider).toBe('sagemaker');
+    expect(config.models.image).toMatchObject({current: 'black-forest-labs/FLUX.2-klein-4B', choices: ['black-forest-labs/FLUX.2-klein-4B']});
+    expect(config.aspectRatios).toEqual(['16:9', '9:16', '1:1', '4:3', '3:4']);
+    await saveAgentConfig(root, {sections: {image: config.sections.image}});
+    expect(await readFile(path.join(root, 'configs', 'agent.local.yaml'), 'utf8')).toContain('endpoint_name: flux-endpoint');
+  });
+
   it('offers the Bedrock models and saves a region without a key', async () => {
     const root = await fixture();
     await writeFile(path.join(root, 'configs', 'agent.local.yaml'), 'llm:\n  model_provider: bedrock\n  model: us.anthropic.claude-sonnet-5-6\n');

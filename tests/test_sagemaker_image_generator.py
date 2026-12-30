@@ -125,6 +125,17 @@ class SageMakerImageGeneratorTests(unittest.IsolatedAsyncioTestCase):
         with Image.open(BytesIO(_multipart(runtime.calls[0])["image"].get_content())) as sent:
             self.assertEqual(sent.size, (2048, 640))
 
+    async def test_reference_exif_orientation_is_applied(self):
+        path = Path(self.tmp.name) / "phone.jpg"
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        Image.new("RGB", (80, 40), "red").save(path, exif=exif)
+        runtime = FakeRuntime()
+        generator = ImageGeneratorSageMakerAPI(endpoint_name="flux", runtime_client=runtime)
+        await generator.generate_single_image("x", [str(path)])
+        with Image.open(BytesIO(_multipart(runtime.calls[0])["image"].get_content())) as sent:
+            self.assertEqual(sent.size, (40, 80))
+
     async def test_missing_or_corrupt_reference_raises_value_error(self):
         runtime = FakeRuntime()
         generator = ImageGeneratorSageMakerAPI(endpoint_name="flux", runtime_client=runtime)
@@ -151,12 +162,19 @@ class SageMakerImageGeneratorTests(unittest.IsolatedAsyncioTestCase):
                 await generator.generate_single_image("x", [])
             self.assertEqual(len(runtime.calls), 1)
 
-    async def test_throttling_and_model_5xx_are_retried(self):
-        runtime = FakeRuntime(_client_error("ThrottlingException", 400), _client_error("ModelError", 424, 503), _png_response())
-        generator = ImageGeneratorSageMakerAPI(endpoint_name="flux", runtime_client=runtime)
-        result = await generator.generate_single_image("x", [])
-        self.assertEqual(result.fmt, "pil")
-        self.assertEqual(len(runtime.calls), 3)
+    async def test_throttling_and_5xx_are_retried(self):
+        retryable = [
+            _client_error("ThrottlingException", 400),
+            _client_error("ModelNotReadyException", 429),
+            _client_error("ModelError", 424, 503),
+            _client_error("ServiceUnavailable", 503),
+        ]
+        for first, second in zip(retryable[::2], retryable[1::2]):
+            runtime = FakeRuntime(first, second, _png_response())
+            generator = ImageGeneratorSageMakerAPI(endpoint_name="flux", runtime_client=runtime)
+            result = await generator.generate_single_image("x", [])
+            self.assertEqual(result.fmt, "pil")
+            self.assertEqual(len(runtime.calls), 3)
 
     async def test_portrait_result_for_landscape_request_is_retried(self):
         runtime = FakeRuntime(_png_response((9, 16)), _png_response((16, 9)))
@@ -185,6 +203,7 @@ class SageMakerProviderSelectionTests(unittest.TestCase):
         self.assertEqual((generator.endpoint_name, generator.region, generator.model), ("flux-endpoint", "us-east-1", "black-forest-labs/FLUX.2-klein-4B"))
         self.assertEqual(client.call_args.args, ("sagemaker-runtime",))
         self.assertEqual(client.call_args.kwargs["region_name"], "us-east-1")
+        self.assertEqual(client.call_args.kwargs["config"].retries, {"total_max_attempts": 1})
         with patch("agent_runtime.config.load_agent_config", return_value=config):
             self.assertEqual(framing.shared_ratios("."), ["16:9", "9:16", "1:1", "4:3", "3:4"])
 

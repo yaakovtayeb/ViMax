@@ -6,7 +6,7 @@ import json
 from io import BytesIO
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageOps
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 from urllib3.filepost import encode_multipart_formdata
 
@@ -59,7 +59,7 @@ class ImageGeneratorSageMakerAPI:
             runtime_client = boto3.client(
                 "sagemaker-runtime",
                 region_name=region,
-                config=Config(read_timeout=70, retries={"max_attempts": 1}),
+                config=Config(read_timeout=70, retries={"total_max_attempts": 1}),
             )
         self.runtime_client = runtime_client
 
@@ -78,7 +78,7 @@ class ImageGeneratorSageMakerAPI:
         **kwargs: Any,
     ) -> ImageOutput:
         references = list(reference_image_paths or [])
-        reference_jpeg = _reference_jpeg(references) if references else None
+        reference_jpeg = await asyncio.to_thread(_reference_jpeg, references) if references else None
         if self.rate_limiter is not None:
             await self.rate_limiter.acquire()
 
@@ -134,7 +134,7 @@ def _reference_jpeg(paths: list[str]) -> bytes:
     for path in paths:
         try:
             with Image.open(path) as opened:
-                images.append(opened.convert("RGBA"))
+                images.append(ImageOps.exif_transpose(opened).convert("RGBA"))
         except Exception as exc:
             raise ValueError(f"Reference image is missing or not a decodable image: {path}") from exc
     height = min(image.height for image in images)
