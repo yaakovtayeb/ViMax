@@ -120,8 +120,8 @@ class ImageGeneratorSageMakerAPI:
         except Exception as exc:
             if "Model mismatch" in str(exc):
                 raise ValueError(
-                    f"SageMaker endpoint {self.endpoint_name} does not serve image.model {self.model!r}. "
-                    f"Set image.model (or VIMAX_IMAGE_MODEL) to the endpoint's model, e.g. {DEFAULT_SAGEMAKER_IMAGE_MODEL}."
+                    f"SageMaker endpoint {self.endpoint_name} does not serve model {self.model!r}. "
+                    f"Set VIMAX_IMAGE_MODEL to the endpoint's model, or unset it for {DEFAULT_SAGEMAKER_IMAGE_MODEL}."
                 ) from exc
             raise
         image = _decode_image_response(response["Body"].read())

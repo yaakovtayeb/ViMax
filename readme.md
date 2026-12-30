@@ -241,10 +241,9 @@ image:
   provider: sagemaker
   endpoint_name: <your-endpoint-name>
   region: us-east-1
-  model: black-forest-labs/FLUX.2-klein-4B
 ```
 
-ViMax needs only the endpoint's name, not a URL or an API key. It finds the endpoint from the name and region, and signs each call with the AWS credentials `run.sh` copies from the `factory` profile, so that profile needs `sagemaker:InvokeEndpoint` on the endpoint. To find the name, use the deploy output of the endpoint's CDK project, or run `aws sagemaker list-endpoints --profile factory`. The endpoint must be up before you render; ViMax never creates or deletes it. `model` must match the model the endpoint serves. If you're switching from another image provider, replace the old value (for example `openai/gpt-image-2`), or the endpoint rejects the call with "Model mismatch". See [the model guide](docs/models.md#amazon-sagemaker-image-endpoint-flux2-klein) for details.
+ViMax needs only the endpoint's name, not a URL or an API key. It finds the endpoint from the name and region, and signs each call with the AWS credentials `run.sh` copies from the `factory` profile, so that profile needs `sagemaker:InvokeEndpoint` on the endpoint. To find the name, use the deploy output of the endpoint's CDK project, or run `aws sagemaker list-endpoints --profile factory`. The endpoint must be up before you render; ViMax never creates or deletes it. Any `image.model` left over from another provider (for example `openai/gpt-image-2`) is ignored; ViMax requests `black-forest-labs/FLUX.2-klein-4B`, and `VIMAX_IMAGE_MODEL` overrides that for an endpoint serving another model. See [the model guide](docs/models.md#amazon-sagemaker-image-endpoint-flux2-klein) for details.
 
 ### If something looks wrong
 
