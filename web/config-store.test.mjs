@@ -106,6 +106,7 @@ describe('agent config store', () => {
       'image:',
       '  provider: sagemaker',
       '  endpoint_name: flux-endpoint',
+      '  model: openai/gpt-image-2',
       'video:',
       '  model: bytedance/seedance-2.0-fast',
       '  base_url: https://openrouter.ai/api/v1',

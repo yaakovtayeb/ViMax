@@ -122,10 +122,9 @@ image:
   provider: sagemaker                        # VIMAX_IMAGE_PROVIDER overrides
   endpoint_name: my-flux-endpoint            # VIMAX_IMAGE_ENDPOINT_NAME overrides
   region: us-east-1                          # default us-east-1; VIMAX_IMAGE_REGION overrides
-  model: black-forest-labs/FLUX.2-klein-4B   # the default when model is unset
 ```
 
-`base_url` and `api_key` are ignored. Credentials come from the AWS default credential chain, and the identity needs `sagemaker:InvokeEndpoint` on the endpoint. The model accepts one reference image, so ViMax tiles several references side by side into one image; this conditions more weakly than true multi-image models. Supported formats are 16:9, 9:16, 1:1, 4:3 and 3:4.
+`base_url`, `api_key` and `model` are ignored, so the values copied from the template can stay. ViMax requests `black-forest-labs/FLUX.2-klein-4B`; for an endpoint serving another model, set `VIMAX_IMAGE_MODEL`. Credentials come from the AWS default credential chain, and the identity needs `sagemaker:InvokeEndpoint` on the endpoint. The model accepts one reference image, so ViMax tiles several references side by side into one image; this conditions more weakly than true multi-image models. Supported formats are 16:9, 9:16, 1:1, 4:3 and 3:4.
 
 ## Novel2Video and direct pipelines
 

@@ -100,8 +100,9 @@ function composerModels(sections) {
     const prefix = 'VIMAX_' + kind.toUpperCase();
     const override = process.env[prefix + '_MODEL'];
     const host = endpointHost(kind, sections);
-    const current = override || sections[kind].model ||
-      (host === 'sagemaker' ? MODEL_PRESETS.sagemaker.image[0] : kind === 'llm' && host === 'openrouter.ai' ? 'openai/' + fallbackModel : fallbackModel);
+    // Mirrors agent_runtime/config.py: a SageMaker endpoint ignores image.model.
+    const current = override || (host === 'sagemaker' ? MODEL_PRESETS.sagemaker.image[0] : sections[kind].model ||
+      (kind === 'llm' && host === 'openrouter.ai' ? 'openai/' + fallbackModel : fallbackModel));
     const bedrock = kind === 'llm' && (process.env.VIMAX_LLM_MODEL_PROVIDER || sections.llm.model_provider).trim().toLowerCase() === 'bedrock';
     const presets = bedrock ? BEDROCK_PRESET : MODEL_PRESETS[host];
     models[kind] = {current, locked: Boolean(override), choices: [...new Set([current, ...(presets?.[kind] || [])])]};

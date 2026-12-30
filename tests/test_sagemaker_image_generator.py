@@ -200,7 +200,7 @@ class SageMakerImageGeneratorTests(unittest.IsolatedAsyncioTestCase):
 class SageMakerProviderSelectionTests(unittest.TestCase):
     def test_sagemaker_provider_builds_without_api_key(self):
         config = {
-            "image": {"provider": "sagemaker", "endpoint_name": "flux-endpoint"},
+            "image": {"provider": "sagemaker", "endpoint_name": "flux-endpoint", "model": "openai/gpt-image-2"},
             "video": {"model": "bytedance/seedance-2.0-fast", "base_url": "https://openrouter.ai/api/v1"},
         }
         with patch("agent_runtime.config.load_agent_config", return_value=config), \
@@ -214,6 +214,14 @@ class SageMakerProviderSelectionTests(unittest.TestCase):
         self.assertEqual(client.call_args.kwargs["config"].retries, {"total_max_attempts": 1})
         with patch("agent_runtime.config.load_agent_config", return_value=config):
             self.assertEqual(framing.shared_ratios("."), ["16:9", "9:16", "1:1", "4:3", "3:4"])
+
+    def test_env_provider_ignores_template_model(self):
+        config = {"image": {"model": "openai/gpt-image-2", "base_url": "https://openrouter.ai/api/v1"}}
+        env = {"VIMAX_IMAGE_PROVIDER": "sagemaker", "VIMAX_IMAGE_ENDPOINT_NAME": "flux-endpoint"}
+        with patch("agent_runtime.config.load_agent_config", return_value=config), patch.dict("os.environ", env), patch("boto3.client"):
+            self.assertEqual(_build_image_generator().model, "black-forest-labs/FLUX.2-klein-4B")
+            with patch.dict("os.environ", {"VIMAX_IMAGE_MODEL": "org/other-model"}):
+                self.assertEqual(_build_image_generator().model, "org/other-model")
 
     def test_sagemaker_provider_requires_endpoint_name(self):
         with patch.dict("os.environ", {"VIMAX_IMAGE_PROVIDER": "sagemaker"}), \

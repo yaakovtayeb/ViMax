@@ -125,8 +125,10 @@ def image_provider(workspace_root: str | Path = ".") -> str:
 
 
 def image_model(workspace_root: str | Path = ".") -> str:
-    default = DEFAULT_SAGEMAKER_IMAGE_MODEL if image_provider(workspace_root) == "sagemaker" else DEFAULT_IMAGE_MODEL
-    return config_value("image", "model", ["VIMAX_IMAGE_MODEL"], default, workspace_root)
+    if image_provider(workspace_root) == "sagemaker":
+        # image.model belongs to the base_url providers (the template ships one), and the endpoint rejects any other model.
+        return os.environ.get("VIMAX_IMAGE_MODEL") or DEFAULT_SAGEMAKER_IMAGE_MODEL
+    return config_value("image", "model", ["VIMAX_IMAGE_MODEL"], DEFAULT_IMAGE_MODEL, workspace_root)
 
 
 def image_endpoint_name(workspace_root: str | Path = ".") -> str:

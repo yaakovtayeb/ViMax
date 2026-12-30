@@ -78,10 +78,9 @@ image:
   provider: sagemaker                        # 可用 VIMAX_IMAGE_PROVIDER 覆盖
   endpoint_name: my-flux-endpoint            # 可用 VIMAX_IMAGE_ENDPOINT_NAME 覆盖
   region: us-east-1                          # 默认 us-east-1；可用 VIMAX_IMAGE_REGION 覆盖
-  model: black-forest-labs/FLUX.2-klein-4B   # 未设置 model 时的默认值
 ```
 
-此时忽略 `base_url` 和 `api_key`。凭证来自 AWS 默认凭证链，身份需要对该端点拥有 `sagemaker:InvokeEndpoint` 权限。该模型只接受一张参考图，因此多张参考图会被并排拼接成一张，约束效果弱于真正的多图模型。支持的画幅为 16:9、9:16、1:1、4:3 和 3:4。
+此时忽略 `base_url`、`api_key` 和 `model`，因此从模板复制来的这些值可以保留。ViMax 请求的模型是 `black-forest-labs/FLUX.2-klein-4B`；如果端点运行的是其他模型，请设置 `VIMAX_IMAGE_MODEL`。凭证来自 AWS 默认凭证链，身份需要对该端点拥有 `sagemaker:InvokeEndpoint` 权限。该模型只接受一张参考图，因此多张参考图会被并排拼接成一张，约束效果弱于真正的多图模型。支持的画幅为 16:9、9:16、1:1、4:3 和 3:4。
 
 ## Novel2Video 与独立管线
 
