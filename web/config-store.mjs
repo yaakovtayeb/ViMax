@@ -96,7 +96,7 @@ const MODEL_DEFAULTS = {
 
 function composerModels(sections) {
   const models = {};
-  for (const [kind, [fallbackModel, fallbackUrl]] of Object.entries(MODEL_DEFAULTS)) {
+  for (const [kind, [fallbackModel]] of Object.entries(MODEL_DEFAULTS)) {
     const prefix = 'VIMAX_' + kind.toUpperCase();
     const override = process.env[prefix + '_MODEL'];
     const host = endpointHost(kind, sections);
