@@ -113,6 +113,19 @@ A `refusal` stop reason fails the turn with "The model declined this request." A
 - Requests are stateless (`store: false`, no `previous_response_id`). ViMax asks for `reasoning.encrypted_content` and, within a tool loop, sends every reasoning, `function_call` and `function_call_output` item back unchanged and in order, parallel calls included.
 - A response that stops at `max_output_tokens` fails the turn as truncated; a refusal or `content_filter` stop fails it as declined.
 
+## Amazon SageMaker image endpoint (FLUX.2-klein)
+
+Set `image.provider: sagemaker` to generate keyframes and portraits on your own SageMaker real-time endpoint running the vLLM-Omni container. ViMax only invokes the endpoint; it never creates or deletes it.
+
+```yaml
+image:
+  provider: sagemaker                        # VIMAX_IMAGE_PROVIDER overrides
+  endpoint_name: my-flux-endpoint            # VIMAX_IMAGE_ENDPOINT_NAME overrides
+  region: us-east-1                          # default us-east-1; VIMAX_IMAGE_REGION overrides
+```
+
+`base_url`, `api_key` and `model` are ignored, so the values copied from the template can stay. ViMax requests `black-forest-labs/FLUX.2-klein-4B`; for an endpoint serving another model, set `VIMAX_IMAGE_MODEL`. Credentials come from the AWS default credential chain, and the identity needs `sagemaker:InvokeEndpoint` on the endpoint. The model accepts one reference image, so ViMax tiles several references side by side into one image; this conditions more weakly than true multi-image models. Supported formats are 16:9, 9:16, 1:1, 4:3 and 3:4.
+
 ## Novel2Video and direct pipelines
 
 Novel2Video also needs the `embedding` and `reranker` sections in the [template](../configs/agent.example.yaml). Use an OpenAI-compatible embedding endpoint (`embedding.model_provider: openai`) and a reranker whose base URL accepts `/rerank`. Provide their keys through `VIMAX_EMBEDDING_API_KEY` and `VIMAX_RERANKER_API_KEY` or the corresponding YAML fields.

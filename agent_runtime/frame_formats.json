@@ -6,6 +6,7 @@
   },
   "profiles": {
     "widePortrait": ["16:9", "9:16"],
+    "flux2Klein": ["16:9", "9:16", "1:1", "4:3", "3:4"],
     "nanoBanana3": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "2:3", "3:2", "4:5", "5:4", "1:4", "4:1", "1:8", "8:1"],
     "six": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
     "seedance": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "9:21"]
@@ -18,7 +19,8 @@
     "yunwu.ai/gemini-2.5-flash-image": "six",
     "generativelanguage.googleapis.com/gemini-3.1-flash-lite-image": "six",
     "yunwu.ai/gemini-3.1-flash-lite-image": "six",
-    "yunwu.ai/gemini-3.1-flash-image-preview": "six"
+    "yunwu.ai/gemini-3.1-flash-image-preview": "six",
+    "sagemaker/black-forest-labs/FLUX.2-klein-4B": "flux2Klein"
   },
   "video": {
     "openrouter.ai/google/veo-3.1-lite": "widePortrait",

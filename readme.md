@@ -232,11 +232,25 @@ The image takes a copy of `vimax/` when it's built. Use `--rebuild` whenever `vi
 - Logs: `./local-run/logs.sh`, or `docker logs -f vimax-web`
 - Stop: `docker rm -f vimax-web`
 
+### Using the SageMaker image endpoint
+
+To generate images on your SageMaker FLUX.2-klein endpoint, add this to `local-run/agent.local.yaml`, then run `./local-run/run.sh --rebuild` if you pulled the new code, or `./local-run/run.sh` if not:
+
+```yaml
+image:
+  provider: sagemaker
+  endpoint_name: <your-endpoint-name>
+  region: us-east-1
+```
+
+ViMax needs only the endpoint's name, not a URL or an API key. It finds the endpoint from the name and region, and signs each call with the AWS credentials `run.sh` copies from the `factory` profile, so that profile needs `sagemaker:InvokeEndpoint` on the endpoint. To find the name, use the deploy output of the endpoint's CDK project, or run `aws sagemaker list-endpoints --profile factory`. The endpoint must be up before you render; ViMax never creates or deletes it. Any `image.model` left over from another provider (for example `openai/gpt-image-2`) is ignored; ViMax requests `black-forest-labs/FLUX.2-klein-4B`, and `VIMAX_IMAGE_MODEL` overrides that for an endpoint serving another model. See [the model guide](docs/models.md#amazon-sagemaker-image-endpoint-flux2-klein) for details.
+
 ### If something looks wrong
 
 - **"Local rendering requires Linux…"**: a native Mac server has taken port 4173. Find it with `lsof -nP -iTCP:4173 -sTCP:LISTEN`. If the command column says `node` and not Docker, stop it with `kill <PID>`, then run `./local-run/run.sh` again.
 - **"Cannot connect to the Docker daemon"**: Docker Desktop isn't running.
 - **Model or credential errors**: run `./local-run/run.sh` again for fresh credentials.
+- **"image.endpoint_name or VIMAX_IMAGE_ENDPOINT_NAME is required…"**: `image.provider` is `sagemaker` but `local-run/agent.local.yaml` has no `endpoint_name`. Add it and run `./local-run/run.sh` again.
 
 Your model settings are in `local-run/agent.local.yaml`. Every start copies that file into `vimax-workspace/configs/`, so make changes in the `local-run` copy.
 

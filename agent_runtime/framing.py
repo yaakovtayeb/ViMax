@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .config import image_base_url, image_model, video_base_url, video_model
+from .config import image_base_url, image_model, image_provider, video_base_url, video_model
 
 _FORMATS = json.loads(Path(__file__).with_name("frame_formats.json").read_text())
 _MEDIA = _FORMATS["renderedMedia"]
@@ -30,12 +30,13 @@ def has_rendered_media(root: Path) -> bool:
 
 
 def shared_ratios(root):
-    def formats(kind, url, model):
-        profile = _FORMATS[kind].get(f"{urlsplit(url).hostname}/{model}")
+    def formats(kind, host, model):
+        profile = _FORMATS[kind].get(f"{host}/{model}")
         return _FORMATS["profiles"].get(profile, ["16:9"])
 
-    images = formats("image", image_base_url(root), image_model(root))
-    videos = formats("video", video_base_url(root), video_model(root))
+    image_host = "sagemaker" if image_provider(root) == "sagemaker" else urlsplit(image_base_url(root)).hostname
+    images = formats("image", image_host, image_model(root))
+    videos = formats("video", urlsplit(video_base_url(root)).hostname, video_model(root))
     return [ratio for ratio in images if ratio in videos]
 
 

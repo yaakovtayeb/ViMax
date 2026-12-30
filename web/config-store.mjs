@@ -5,7 +5,7 @@ import {appRoot, frameFormats as formats} from './server-lib.mjs';
 
 const SECTION_FIELDS = {
   llm: ['model_provider', 'model', 'base_url', 'region'],
-  image: ['model', 'base_url'],
+  image: ['provider', 'model', 'base_url'],
   video: ['model', 'base_url'],
   embedding: ['model_provider', 'model', 'base_url'],
   reranker: ['model', 'base_url'],
@@ -68,12 +68,7 @@ function publicConfig(payload) {
     sections[section] = result;
   }
   const models = composerModels(sections);
-  const choices = (kind) => {
-    const base = process.env['VIMAX_' + kind.toUpperCase() + '_BASE_URL'] || sections[kind].base_url || MODEL_DEFAULTS[kind][1];
-    let host;
-    try { host = new URL(base).hostname; } catch { /* custom endpoint */ }
-    return formats.profiles[formats[kind][host + '/' + models[kind].current]] || ['16:9'];
-  };
+  const choices = (kind) => formats.profiles[formats[kind][endpointHost(kind, sections) + '/' + models[kind].current]] || ['16:9'];
   const video = choices('video');
   return {sections, models, aspectRatios: choices('image').filter((ratio) => video.includes(ratio))};
 }
@@ -89,6 +84,7 @@ const MODEL_PRESETS = {
   'generativelanguage.googleapis.com': {llm: ['gemini-2.5-flash', 'gemini-2.5-pro'], image: ['gemini-2.5-flash-image'], video: ['gemini-omni-1.2-flash', 'veo-3.1-fast-generate-preview']},
   'api.openai.com': {llm: ['gpt-6.3-astra', 'gpt-5.5', 'gpt-4o']},
   'api.minimax.io': {llm: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed']},
+  sagemaker: {image: ['black-forest-labs/FLUX.2-klein-4B']},
 };
 // Bedrock has no base URL, so its preset is keyed by llm.model_provider.
 const BEDROCK_PRESET = {llm: ['us.anthropic.claude-opus-5-5', 'us.anthropic.claude-sonnet-5-6', 'global.openai.gpt-6.3-astra', 'global.openai.gpt-6.2-astra', 'us.openai.gpt-5.5']};
@@ -100,19 +96,25 @@ const MODEL_DEFAULTS = {
 
 function composerModels(sections) {
   const models = {};
-  for (const [kind, [fallbackModel, fallbackUrl]] of Object.entries(MODEL_DEFAULTS)) {
+  for (const [kind, [fallbackModel]] of Object.entries(MODEL_DEFAULTS)) {
     const prefix = 'VIMAX_' + kind.toUpperCase();
     const override = process.env[prefix + '_MODEL'];
-    const base = process.env[prefix + '_BASE_URL'] || sections[kind].base_url || fallbackUrl;
-    let host;
-    try { host = new URL(base).hostname; } catch { /* custom endpoint without presets */ }
-    const current = override || sections[kind].model ||
-      (kind === 'llm' && host === 'openrouter.ai' ? 'openai/' + fallbackModel : fallbackModel);
+    const host = endpointHost(kind, sections);
+    // Mirrors agent_runtime/config.py: a SageMaker endpoint ignores image.model.
+    const current = override || (host === 'sagemaker' ? MODEL_PRESETS.sagemaker.image[0] : sections[kind].model ||
+      (kind === 'llm' && host === 'openrouter.ai' ? 'openai/' + fallbackModel : fallbackModel));
     const bedrock = kind === 'llm' && (process.env.VIMAX_LLM_MODEL_PROVIDER || sections.llm.model_provider).trim().toLowerCase() === 'bedrock';
     const presets = bedrock ? BEDROCK_PRESET : MODEL_PRESETS[host];
     models[kind] = {current, locked: Boolean(override), choices: [...new Set([current, ...(presets?.[kind] || [])])]};
   }
   return models;
+}
+
+// A SageMaker image endpoint has no base URL, so it is keyed by image.provider.
+function endpointHost(kind, sections) {
+  if (kind === 'image' && (process.env.VIMAX_IMAGE_PROVIDER || sections.image.provider).trim().toLowerCase() === 'sagemaker') return 'sagemaker';
+  const base = process.env['VIMAX_' + kind.toUpperCase() + '_BASE_URL'] || sections[kind].base_url || MODEL_DEFAULTS[kind][1];
+  try { return new URL(base).hostname; } catch { return undefined; /* custom endpoint without presets */ }
 }
 
 function validatedValue(value, label, maxLength) {

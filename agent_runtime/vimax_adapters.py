@@ -25,6 +25,7 @@ from pipelines.script2video_pipeline import Script2VideoPipeline
 from tools.image_generator_nanobanana_yunwu_api import ImageGeneratorNanobananaYunwuAPI
 from tools.image_generator_nanobanana_google_api import ImageGeneratorNanobananaGoogleAPI
 from tools.image_generator_openrouter_api import ImageGeneratorOpenRouterAPI
+from tools.image_generator_sagemaker_api import ImageGeneratorSageMakerAPI
 from tools.reranker_bge_silicon_api import RerankerBgeSiliconapi
 from tools.video_generator_openrouter_api import VideoGeneratorOpenRouterAPI
 from tools.video_generator_omni_google_api import VideoGeneratorOmniGoogleAPI
@@ -33,7 +34,7 @@ from tools.video_generator_veo_yunwu_api import VideoGeneratorVeoYunwuAPI
 
 from .config import bedrock_model_family, bedrock_openai_base_url, bedrock_uses_responses_api, is_bedrock, llm_effort, llm_region, narrative_max_tokens
 from .framing import check_ratio
-from .config import api_provider_from_base_url, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, llm_api_key, llm_base_url, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
+from .config import api_provider_from_base_url, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_endpoint_name, image_model, image_provider, image_region, llm_api_key, llm_base_url, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
 from .models import ToolResult
 from .config import image_num_candidates
 from utils.image_selection import DEFAULT_IMAGE_CANDIDATES
@@ -644,7 +645,12 @@ def _novel_agents(purpose: str) -> dict[str, Any]:
     return agents
 
 
-def _build_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGeneratorOpenRouterAPI | ImageGeneratorNanobananaGoogleAPI:
+def _build_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGeneratorOpenRouterAPI | ImageGeneratorNanobananaGoogleAPI | ImageGeneratorSageMakerAPI:
+    if image_provider() == "sagemaker":
+        endpoint_name = image_endpoint_name()
+        if not endpoint_name:
+            raise RuntimeError("image.endpoint_name or VIMAX_IMAGE_ENDPOINT_NAME is required for the SageMaker image provider")
+        return ImageGeneratorSageMakerAPI(endpoint_name=endpoint_name, region=image_region(), model=image_model())
     api_key = image_api_key()
     if not api_key:
         raise RuntimeError("VIMAX_IMAGE_API_KEY, VIMAX_LLM_API_KEY, or configs/agent.local.yaml image/llm api_key is required for image generation")

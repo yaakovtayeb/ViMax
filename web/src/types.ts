@@ -14,6 +14,7 @@ export type SessionSummary = {
 
 export type ConfigSection = {
   model_provider?: string;
+  provider?: string;
   region?: string;
   model: string;
   base_url: string;
