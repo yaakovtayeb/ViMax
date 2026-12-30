@@ -69,6 +69,20 @@ export VIMAX_OPENROUTER_VIDEO_RESOLUTION=480p
 
 这些环境变量也会影响其他 OpenRouter 视频模型。切换模型时，取消设置即可恢复该模型的默认值。
 
+## Amazon SageMaker 图像端点（FLUX.2-klein）
+
+设置 `image.provider: sagemaker`，即可在你自己运行 vLLM-Omni 容器的 SageMaker 实时端点上生成关键帧和角色肖像。ViMax 只调用该端点，不会创建或删除它。
+
+```yaml
+image:
+  provider: sagemaker                        # 可用 VIMAX_IMAGE_PROVIDER 覆盖
+  endpoint_name: my-flux-endpoint            # 可用 VIMAX_IMAGE_ENDPOINT_NAME 覆盖
+  region: us-east-1                          # 默认 us-east-1；可用 VIMAX_IMAGE_REGION 覆盖
+  model: black-forest-labs/FLUX.2-klein-4B   # 未设置 model 时的默认值
+```
+
+此时忽略 `base_url` 和 `api_key`。凭证来自 AWS 默认凭证链，身份需要对该端点拥有 `sagemaker:InvokeEndpoint` 权限。该模型只接受一张参考图，因此多张参考图会被并排拼接成一张，约束效果弱于真正的多图模型。支持的画幅为 16:9、9:16、1:1、4:3 和 3:4。
+
 ## Novel2Video 与独立管线
 
 Novel2Video 还需要填写[模板](../configs/agent.example.yaml)中的 `embedding` 和 `reranker`。前者使用兼容 OpenAI 的向量接口（`embedding.model_provider: openai`），后者的接口地址拼接 `/rerank` 后应能接收重排请求。密钥可通过 `VIMAX_EMBEDDING_API_KEY` 和 `VIMAX_RERANKER_API_KEY` 提供，也可填写在各自的 YAML 区块中。

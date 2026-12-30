@@ -18,6 +18,8 @@ DEFAULT_LLM_EFFORT = "medium"
 LLM_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image-preview"
 DEFAULT_IMAGE_BASE_URL = "https://yunwu.ai"
+DEFAULT_SAGEMAKER_IMAGE_MODEL = "black-forest-labs/FLUX.2-klein-4B"
+DEFAULT_SAGEMAKER_REGION = "us-east-1"
 DEFAULT_VIDEO_MODEL = "veo3.1-fast"
 DEFAULT_VIDEO_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
@@ -117,8 +119,22 @@ def bedrock_openai_base_url(region: str) -> str:
     return f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1"
 
 
+def image_provider(workspace_root: str | Path = ".") -> str:
+    """Explicit image provider; empty means infer it from image.base_url."""
+    return config_value("image", "provider", ["VIMAX_IMAGE_PROVIDER"], "", workspace_root).strip().lower()
+
+
 def image_model(workspace_root: str | Path = ".") -> str:
-    return config_value("image", "model", ["VIMAX_IMAGE_MODEL"], DEFAULT_IMAGE_MODEL, workspace_root)
+    default = DEFAULT_SAGEMAKER_IMAGE_MODEL if image_provider(workspace_root) == "sagemaker" else DEFAULT_IMAGE_MODEL
+    return config_value("image", "model", ["VIMAX_IMAGE_MODEL"], default, workspace_root)
+
+
+def image_endpoint_name(workspace_root: str | Path = ".") -> str:
+    return config_value("image", "endpoint_name", ["VIMAX_IMAGE_ENDPOINT_NAME"], "", workspace_root)
+
+
+def image_region(workspace_root: str | Path = ".") -> str:
+    return config_value("image", "region", ["VIMAX_IMAGE_REGION"], DEFAULT_SAGEMAKER_REGION, workspace_root)
 
 
 def image_base_url(workspace_root: str | Path = ".") -> str:
