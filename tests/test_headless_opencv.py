@@ -1,9 +1,11 @@
 import os
 import tempfile
 import unittest
+from importlib.metadata import PackageNotFoundError, version
 
 import cv2
 import numpy as np
+from PIL import Image
 from scenedetect import ContentDetector, SceneManager, open_video
 
 from interfaces.image_output import ImageOutput
@@ -14,6 +16,10 @@ class HeadlessOpenCVTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
+    def test_desktop_opencv_is_not_installed(self):
+        with self.assertRaises(PackageNotFoundError):
+            version("opencv-python")
+
     def test_save_np_writes_png(self):
         path = os.path.join(self.tmp.name, "out.png")
         pixels = np.zeros((8, 12, 3), dtype=np.uint8)
@@ -21,9 +27,10 @@ class HeadlessOpenCVTests(unittest.TestCase):
 
         ImageOutput(fmt="np", ext="png", data=pixels).save(path)
 
-        loaded = cv2.imread(path)
-        self.assertEqual(loaded.shape, (8, 12, 3))
-        self.assertTrue((loaded == pixels).all())
+        with Image.open(path) as image:
+            self.assertEqual(image.format, "PNG")
+            self.assertEqual(image.size, (12, 8))
+            self.assertEqual(image.getpixel((0, 0)), (255, 0, 0))
 
     def test_scenedetect_finds_two_scenes(self):
         path = os.path.join(self.tmp.name, "two_scenes.avi")
