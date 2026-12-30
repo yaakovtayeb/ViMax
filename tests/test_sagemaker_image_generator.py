@@ -162,6 +162,14 @@ class SageMakerImageGeneratorTests(unittest.IsolatedAsyncioTestCase):
                 await generator.generate_single_image("x", [])
             self.assertEqual(len(runtime.calls), 1)
 
+    async def test_model_mismatch_raises_clear_value_error(self):
+        error = ClientError({"Error": {"Code": "ModelError", "Message": "Model mismatch: request specifies 'openai/gpt-image-2'"}, "OriginalStatusCode": 400}, "InvokeEndpoint")
+        runtime = FakeRuntime(error)
+        generator = ImageGeneratorSageMakerAPI(endpoint_name="flux", model="openai/gpt-image-2", runtime_client=runtime)
+        with self.assertRaisesRegex(ValueError, "VIMAX_IMAGE_MODEL"):
+            await generator.generate_single_image("x", [])
+        self.assertEqual(len(runtime.calls), 1)
+
     async def test_throttling_and_5xx_are_retried(self):
         retryable = [
             _client_error("ThrottlingException", 400),

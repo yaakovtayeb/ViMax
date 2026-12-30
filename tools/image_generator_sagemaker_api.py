@@ -108,14 +108,22 @@ class ImageGeneratorSageMakerAPI:
             f"Generating image with {self.model} on SageMaker",
             {"model": self.model, "reference_count": len(references), "size": size},
         )
-        response = await asyncio.to_thread(
-            self.runtime_client.invoke_endpoint,
-            EndpointName=self.endpoint_name,
-            ContentType=content_type,
-            Accept="application/json",
-            CustomAttributes=f"route={route}",
-            Body=body,
-        )
+        try:
+            response = await asyncio.to_thread(
+                self.runtime_client.invoke_endpoint,
+                EndpointName=self.endpoint_name,
+                ContentType=content_type,
+                Accept="application/json",
+                CustomAttributes=f"route={route}",
+                Body=body,
+            )
+        except Exception as exc:
+            if "Model mismatch" in str(exc):
+                raise ValueError(
+                    f"SageMaker endpoint {self.endpoint_name} does not serve image.model {self.model!r}. "
+                    f"Set image.model (or VIMAX_IMAGE_MODEL) to the endpoint's model, e.g. {DEFAULT_SAGEMAKER_IMAGE_MODEL}."
+                ) from exc
+            raise
         image = _decode_image_response(response["Body"].read())
         if enforce_landscape:
             ensure_not_portrait(image)
